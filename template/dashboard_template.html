@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <title>CREATOR STUDIO · TikTok Agent Office</title>
+  <link rel="stylesheet" href="assets/app.css?v=__ASSET_VERSION__">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><div class="brand-mark">CS</div><div>CREATOR AGENT OFFICE<small>TikTok planning workspace · local MVP</small></div></div>
+      <div class="top-actions">
+        <button class="top-chip" id="btn-open-plan" type="button">기획·음성 자료</button>
+        <button class="top-chip" id="btn-open-legal" type="button">⚖ 법적 게이트 <span id="top-gate-count">0/5</span></button>
+        <div class="status-pill" id="local-status-pill">로컬에서 실행 중</div>
+        <div class="avatar">C</div>
+      </div>
+    </header>
+    <nav class="rail" aria-label="주요 메뉴">
+      <div class="rail-logo">C</div>
+      <button class="nav-btn active" data-nav="teams" title="팀" type="button">◉</button>
+      <button class="nav-btn" data-nav="command" title="명령" type="button">⌁</button>
+      <button class="nav-btn" data-nav="data" title="자료 (기획·음성)" type="button">▧</button>
+      <button class="nav-btn" data-nav="legal" title="법적 게이트 & 내보내기" type="button">⚖</button>
+      <div class="nav-spacer"></div>
+      <button class="nav-btn" data-nav="settings" title="MVP 안내 & 세션 JSON" type="button">⚙</button>
+    </nav>
+
+    <main class="workspace" id="workspace">
+      <section class="panel agent-stage" id="panel-teams" aria-labelledby="agent-title">
+        <div class="panel-head"><div><h2 id="agent-title">팀장과 본부장</h2><p>캐릭터를 선택하고 과장을 0–10명까지 활성화하세요. (현재 브라우저 세션 전용)</p></div><div class="panel-kpi"><span id="active-total">12</span>명 활동 중</div></div>
+        <div class="agent-canvas"><div class="agent-canvas-inner">
+          <svg class="agent-art" id="agent-art-fallback" viewBox="0 0 1200 420" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" hidden>
+            <rect width="1200" height="420" fill="#f3f6f5"/>
+            <g transform="translate(120,0)"><circle cx="0" cy="150" r="44" fill="#f8d8c2"/><path d="M-64,340 C-62,248 -38,215 0,215 C38,215 62,248 64,340 Z" fill="#2563eb"/></g>
+            <g transform="translate(360,0)"><circle cx="0" cy="150" r="44" fill="#f7d5be"/><path d="M-66,340 C-62,248 -38,216 0,216 C38,216 62,248 66,340 Z" fill="#8b3fc7"/></g>
+            <g transform="translate(600,0)"><circle cx="0" cy="148" r="44" fill="#f9d8c0"/><path d="M-68,340 C-64,244 -38,214 0,214 C38,214 64,244 68,340 Z" fill="#e54842"/></g>
+            <g transform="translate(840,0)"><circle cx="0" cy="150" r="44" fill="#f7d5bd"/><path d="M-64,340 C-62,248 -38,216 0,216 C38,216 62,248 64,340 Z" fill="#b88709"/></g>
+            <g transform="translate(1080,0)"><circle cx="0" cy="150" r="44" fill="#f8d8c2"/><path d="M-64,340 C-62,248 -38,216 0,216 C38,216 62,248 64,340 Z" fill="#147a70"/></g>
+          </svg>
+          <img class="agent-art" id="agent-art-img" src="assets/agent-orchestra-v3.png?v=__ASSET_VERSION__" alt="실사 잡지 콜라주로 표현한 파랑 디스커버, 보라 라이터, 빨강 영상, 노랑 재무, 청록 법률 팀장">
+          <div class="leader-layer" id="leader-layer"></div>
+        </div></div>
+      </section>
+
+      <section class="panel intake" id="panel-intake" aria-labelledby="input-title">
+        <div class="panel-head"><div><h3 id="input-title">촬영 주소·사진·글 반입</h3><p>브라우저 메모리에서만 미리봅니다.</p></div><div class="panel-kpi">LOCAL</div></div>
+        <div class="intake-body">
+          <label class="dropzone" id="dropzone"><input id="asset-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple><div id="drop-copy"><div class="drop-icon">▧</div><strong>직접 촬영한 사진 올리기</strong><small>JPG·PNG·WebP · 외부 전송 없음</small></div><img id="asset-preview" class="asset-preview" alt="선택한 사진 미리보기" hidden></label>
+          <input class="address-input" id="shooting-address" type="text" maxlength="160" placeholder="본인이 직접 촬영한 주소·장소 입력 (발신자 직접 기재)">
+          <textarea class="input-note" id="brief" placeholder="영상 아이디어, 참고 URL·스크린샷 메모, 원출처 정보를 적으세요."></textarea>
+          <div class="intake-warn">사진의 저작권·얼굴·개인정보를 자동 판정하지 않으며, 발신자가 촬영 주소와 권리를 직접 확인합니다.</div>
+          <button class="action orange" id="brief-send" type="button">선택한 팀장에게 전달</button>
+        </div>
+      </section>
+
+      <section class="panel command" id="panel-command" aria-labelledby="command-title">
+        <div class="panel-head"><div><h3 id="command-title">팀장에게 명령</h3><p>선택한 역할에게 직접 지시합니다.</p></div><div class="panel-kpi" id="selected-badge">디스커버</div></div>
+        <div class="command-body">
+          <div class="target"><div class="target-orb badge-discover" id="target-orb">D</div><div><strong id="target-name">디스커버 팀장</strong><small id="target-role">참고 URL·스크린샷 훅 구조 분석</small><div class="target-brief" id="target-brief"></div></div></div>
+          <textarea class="command-box" id="command-box" placeholder="예: input/에 넣은 참고 틱톡 URL·스크린샷의 0~3초 훅 구조만 정리해줘."></textarea>
+          <div class="command-actions"><button class="action ghost" id="clear-command" type="button">지우기</button><button class="action" id="send-command" type="button">명령 보내기</button></div>
+        </div>
+      </section>
+
+      <section class="panel queue" id="panel-queue" aria-labelledby="queue-title">
+        <div class="panel-head"><div><h3 id="queue-title">실행 대기열</h3><p>현재 브라우저 세션에서 각 팀에 전달된 명령입니다.</p></div><div class="panel-kpi" id="queue-count">0건</div></div>
+        <div class="queue-body" id="queue-body"></div>
+      </section>
+
+      <section class="panel overview" id="panel-overview" aria-labelledby="overview-title">
+        <div class="panel-head"><div><h3 id="overview-title">운영 현황</h3><p>인원·음성·법적 게이트 (사람 직접 확인 필수)</p></div><div class="panel-kpi warn-kpi" id="overview-gate-kpi">게이트 0/5</div></div>
+        <div class="overview-body">
+          <div class="stats">
+            <div class="stat"><span>활성 과장</span><strong id="stat-workers">12</strong></div>
+            <div class="stat"><span>대기 명령</span><strong id="stat-tasks">0</strong></div>
+            <div class="stat"><span>사진 / 음성</span><strong id="stat-assets">0 / 0</strong></div>
+            <div class="stat"><span>토큰 모드</span><strong id="stat-token-mode">절약</strong></div>
+          </div>
+          <div class="bar"><i class="bar-fill" id="worker-bar"></i></div>
+          <div class="legal">
+            <div class="legal-head">
+              <h4>⚖ 법적 게이트 (직접 클릭해 확인)</h4>
+              <button class="link-btn" id="btn-legal-detail" type="button">상세 체크</button>
+            </div>
+            <div class="tags" id="overview-legal-tags"></div>
+            <div class="export-row">
+              <button class="action mint" id="btn-export-reviewed" type="button" disabled>검수본 내보내기 (잠금)</button>
+              <button class="action ghost" id="btn-export-draft" type="button">변경분 JSON</button>
+            </div>
+            <div class="mini-disclaimer">5개 항목을 사람이 모두 확인해야 검수본을 내보낼 수 있습니다. 이 체크는 법률 자문이나 법적 무결성 보증이 아닙니다.</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="drawer-backdrop" id="drawer-backdrop"></div>
+  <aside class="drawer" id="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <h3 id="drawer-title">상세 보기</h3>
+        <p id="drawer-subtitle"></p>
+      </div>
+      <button class="close-btn" id="drawer-close" type="button" aria-label="닫기">✕</button>
+    </div>
+    <div class="drawer-tabs" id="drawer-tabs" hidden></div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <input id="import-session-input" type="file" accept=".json,application/json" hidden>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script id="data-posts" type="application/json">/*__POSTS_DATA__*/</script>
+  <script id="data-graph" type="application/json">/*__GRAPH_DATA__*/</script>
+  <script id="data-signals" type="application/json">/*__SIGNALS_DATA__*/</script>
+  <script id="data-voice" type="application/json">/*__VOICE_DATA__*/</script>
+  <script src="assets/app.js?v=__ASSET_VERSION__" defer></script>
+</body>
+</html>

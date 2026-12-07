@@ -1,0 +1,74 @@
+# ==============================================================================
+# Creator Studio TikTok Agent Office MVP — Nginx 보안 강화 설정 예시
+# 기준: 2026년 주요정보통신기반시설 기술적 취약점 분석·평가 방법 상세가이드
+#       (웹 서비스 + Web Application + 네트워크/로그)
+# ==============================================================================
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name office.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name office.example.com;
+
+    # 1. 웹 서버 버전 정보 숨김
+    server_tokens off;
+
+    # 2. 암호화 통신 (TLS 1.2 / 1.3만 허용)
+    ssl_certificate     /etc/letsencrypt/live/office.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/office.example.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+    ssl_session_timeout 10m;
+    ssl_session_tickets off;
+
+    # 3. 정적 웹 루트 (output/ 폴더만 배포, input/data/ps1 절대 배치 금지)
+    root  /var/www/creator-agent-office;
+    index index.html dashboard.html;
+
+    # 4. 디렉터리 인덱싱(리스팅) 완전 차단
+    autoindex off;
+
+    # 5. 접근 IP 제한 또는 Zero Trust(MFA) 권장
+    # allow 203.0.113.10/32;
+    # deny all;
+
+    # 6. 불필요한 HTTP Method 차단 (GET, HEAD만 허용)
+    if ($request_method !~ ^(GET|HEAD)$) {
+        return 405;
+    }
+
+    # 7. 엄격한 보안 응답 헤더 (script-src 'self', style-src 'self', connect-src 'none')
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+    add_header Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; media-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none';" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;
+    add_header Cache-Control "no-store" always;
+
+    # 8. 숨김 파일·백업 파일·스크립트 접근 차단
+    location ~* (^|/)\.|\.(ps1|sh|bak|old|swp|env|log|json|md)$ {
+        return 403;
+    }
+
+    # 9. 커스텀 에러 페이지
+    error_page 403 404 405 500 502 503 504 /error.html;
+    location = /error.html {
+        internal;
+        return 404 "Not Found";
+    }
+
+    # 10. 접근·오류 로그 수집 (중앙 로그 백업 및 1년 이상 보관 권장)
+    access_log /var/log/nginx/creator_office_access.log combined;
+    error_log  /var/log/nginx/creator_office_error.log warn;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}

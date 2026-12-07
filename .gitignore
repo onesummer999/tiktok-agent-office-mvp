@@ -1,0 +1,22 @@
+# 비밀값·환경변수 파일 (절대 커밋 금지)
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+secrets/
+
+# 개인 입력 원본(사진·음성·촬영 주소 메모·로컬 생성 JSON) 및 내부 산출물
+input/
+data/
+logs/
+*.log
+
+# 브라우저에서 내려받은 검수본·초안 JSON
+studio_reviewed_package_*.json
+studio_session_draft_*.json
+
+# OS 임시 파일
+Thumbs.db
+.DS_Store
