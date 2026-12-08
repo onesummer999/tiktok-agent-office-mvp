@@ -1,42 +1,52 @@
 # Creator Studio · TikTok Agent Office MVP
 
-다섯 팀장을 선택해 과장 인원을 0–10명으로 조절하고, **보내는 사람이 직접 촬영한 주소·사진·글과 직접 명령**을 전달하는 가로형 로컬 대시보드입니다.
-특정 지역명·상호를 고정하지 않으며, 실시간 틱톡 수집, 실제 AI 작업 실행, 자동 게시, Git 기능은 포함하지 않습니다.
+다섯 팀장을 선택해 과장 인원을 0–10명으로 조절하는 브라우저 전용 정적 대시보드입니다. 사진·메모·명령은 서버로 전송하지 않으며 현재 탭의 메모리에서만 처리됩니다.
 
-## 사용 순서
+## 공개 안전 구조
 
-1. `input/`에 참고 틱톡 URL·스크린샷, 직접 촬영 사진, 본인이 촬영한 주소·메모와 원출처 정보를 넣습니다.
-2. 휴대폰 GPT에서 `prompt_stage1.md`, `prompt_stage2.md` 순서로 실행합니다.
-3. 2단계 결과의 JSON만 `input/generated_post.json`으로 저장합니다.
-4. 아래 명령으로 데이터와 대시보드를 갱신합니다.
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\run_mvp.ps1
-   ```
-5. `output/dashboard.html`을 PC나 스마트폰 브라우저에서 열거나, 보안 강화 로컬 테스트 서버를 실행합니다.
-   ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\serve_local.ps1
-   ```
+- 인터넷에 배포되는 것은 `output/`의 정적 파일뿐입니다.
+- `run_mvp.ps1`은 실제 기획, 촬영 장소, 원문 URL, 음성 파일명·해시를 `data/mvp_data.json`에만 저장하고 공개 HTML에는 넣지 않습니다.
+- CSP는 외부 연결, 외부 스크립트, 프레임, 폼 전송, 워커를 차단합니다.
+- 화면 출력은 `textContent` 기반이며 `innerHTML`, `eval`, `fetch`, XHR, WebSocket을 사용하지 않습니다.
+- 사진 미리보기는 허용 이미지 파일을 브라우저 메모리의 Blob URL로만 표시합니다.
+- 세션 JSON을 불러오면 법적 확인 상태는 신뢰하지 않고 항상 초기화합니다.
+- 법적 게이트는 브라우저 자기확인일 뿐 서버 서명·법률 판정·무결성 증거가 아닙니다.
 
-대시보드의 사진 미리보기는 브라우저 메모리에서만 처리됩니다. 팀 활성화 수와 명령 대기열은 현재 브라우저 세션에서만 동작하는 MVP입니다.
+## 로컬 실행
 
-## 보안 및 권리 설계 원칙 (2026 KISA 기준 반영)
+1. 비공개 입력은 `input/`에 둡니다.
+2. `input/generated_post.json`을 준비합니다.
+3. 공개 안전 출력과 비공개 내부 데이터를 갱신합니다.
 
-- **엄격한 CSP 적용**: `script-src 'self'; style-src 'self'; connect-src 'none'` — 인라인 스크립트 및 외부 네트워크 전송 원천 차단
-- **DOM XSS 방어**: `innerHTML` 미사용(순수 `textContent` DOM 생성), 세션 JSON 2MB/항목 수 제한, SVG 등 실행 가능 이미지 차단
-- **내부 데이터 분리**: 중간 데이터는 웹 루트 외부(`data/mvp_data.json`)에 저장하고 `output/`에는 정적 공개 파일만 배치
-- **촬영 주소 직접 입력**: 특정 지역·매장을 하드코딩하지 않고 발신자가 본인이 촬영한 주소·권리 상태를 직접 입력·검수
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\run_mvp.ps1
+```
 
-## MVP 한계
+4. 로컬 전용 서버로 확인합니다.
 
-- GPT와 로컬 폴더의 자동 동기화는 하지 않습니다.
-- 사진의 저작권·얼굴·개인정보를 자동 판정하지 않고 체크리스트와 경고만 제공합니다.
-- 틱톡 인기순위를 자동 방문하거나 크롤링하지 않습니다. URL·스크린샷을 넣어 구조를 분석합니다.
-- 모바일 브라우저는 로컬 HTML 파일을 직접 수정할 수 없으므로 JSON 다운로드로 변경 내용을 전달합니다.
-- `input/voice/`의 음성은 파일명·크기·해시만 목록화합니다. 음성 복제나 외부 전송은 하지 않습니다.
-- 사진을 실제 영상으로 렌더링하지는 않습니다. MVP에서는 장면·모션·자막·음성 계획을 만듭니다.
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\serve_local.ps1
+```
 
-## 법적 게이트
+## Oracle 공개 배포
 
-저작권·출처, 초상권·개인정보, 광고·협찬 표시, AI 합성 표시, 상표·촬영 주소 규정을 사람이 모두 확인해야 검수본을 내보낼 수 있습니다. 이 체크는 법률 자문이나 법적 무결성 보증이 아닙니다.
+아직 Oracle VM을 만들기 전이라면 [Oracle 공개 배포 보안 가이드](deploy/oracle-vm-public-security.md)를 먼저 따릅니다. 도메인과 HTTPS가 준비되기 전에는 사이트를 공개하지 않습니다.
 
-AI 합성 음성을 나중에 사용한다면 본인 음성·명시적 동의·합성 사실 표시를 별도로 확인해야 합니다. 현재 MVP는 실제 녹음 파일 관리만 지원합니다.
+Nginx 예시는 `deploy/nginx-hardened.conf.example`이며 다음을 전제로 합니다.
+
+- OCI NSG 인바운드: 80/443만 공개
+- 22번 SSH: 인터넷 전체 공개 금지, OCI Bastion 또는 관리자 단일 IP만 허용
+- 웹 루트: `/var/www/creator-agent-office`에 `output/`의 허용 파일만 배치
+- TLS 1.2/1.3, 초기 HSTS 1일, 요청 속도·동시 연결 제한
+- Cloud Guard, Vulnerability Scanning, OS 자동 보안 업데이트 활성화
+
+## 공개 전 필수 확인
+
+- GitHub Actions의 `Security checks` 통과
+- `output/index.html`에 촬영 주소·음성 해시·원문 URL이 없는지 확인
+- 기본 Nginx 사이트 제거, 실제 도메인과 인증서 경로 적용
+- Oracle NSG와 OS 방화벽에서 22번 전체 공개 금지
+- TLS와 보안 헤더 외부 점검
+- GitHub 저장소 공개 전 커밋 이력의 비밀값 검사
+
+상세 보안 정책은 [SECURITY.md](SECURITY.md)를 참고하세요.

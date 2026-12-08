@@ -1,0 +1,62 @@
+name: Security checks
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout without persisted credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify public artifact allowlist
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="$(mktemp)"
+          actual="$(mktemp)"
+          printf '%s\n'             output/_headers             output/dashboard.html             output/index.html             output/assets/agent-orchestra-v3.png             output/assets/app.css             output/assets/app.js | sort > "$expected"
+          find output -type f -print | sort > "$actual"
+          if ! diff -u "$expected" "$actual"; then
+            echo "Unexpected file found in public output/"
+            exit 1
+          fi
+
+      - name: Block secrets and private data
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git grep -nEI 'BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY|gh[pousr]_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}' -- .; then
+            echo "Possible secret found"
+            exit 1
+          fi
+          if grep -nEI '"(shooting_address|sender_shooting_address|sha256|source_url)"[[:space:]]*:' output/*.html; then
+            echo "Private planning data found in public HTML"
+            exit 1
+          fi
+          grep -q '"mode"[[:space:]]*:[[:space:]]*"public_safe"' output/index.html
+
+      - name: Verify browser isolation controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q "connect-src 'none'" output/_headers
+          grep -q "frame-ancestors 'none'" output/_headers
+          if grep -nE 'innerHTML|insertAdjacentHTML|document\.write|eval\(|new Function|fetch\(|XMLHttpRequest|WebSocket' output/assets/app.js; then
+            echo "Disallowed DOM or network primitive found"
+            exit 1
+          fi
+          if grep -nP '<script(?![^>]*(type="application/json"|src=))' output/*.html; then
+            echo "Executable inline script found"
+            exit 1
+          fi
