@@ -18,6 +18,7 @@
   const embeddedGraphDocument = readJsonScript('data-graph', {});
   const embeddedSignalsDocument = readJsonScript('data-signals', {});
   const embeddedVoiceDocument = readJsonScript('data-voice', {});
+  const publicSafeMode = embeddedPostsDocument && embeddedPostsDocument.mode === 'public_safe';
 
   const postData = (embeddedPostsDocument && embeddedPostsDocument.post && typeof embeddedPostsDocument.post === 'object')
     ? embeddedPostsDocument.post : {};
@@ -62,6 +63,19 @@
     ai_disclosure: false,
     trademark_location: false
   };
+  let contentRevision = 0;
+
+  function invalidateLegalChecks(reason) {
+    const hadConfirmed = legalGateDefs.some((g) => legalChecks[g.id]);
+    legalGateDefs.forEach((g) => { legalChecks[g.id] = false; });
+    contentRevision += 1;
+    if (hadConfirmed) {
+      renderOverviewLegalTags();
+      updateStats();
+      if (drawerMode === 'legal') renderDrawerContent();
+      toast((reason || '콘텐츠 변경') + '으로 법적 확인을 초기화했습니다.');
+    }
+  }
 
   const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']);
   const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -131,7 +145,9 @@
     expBtn.disabled = !allPassed;
     expBtn.textContent = allPassed ? '검수본 JSON 내보내기' : '검수본 내보내기 (' + (5 - gateCount) + '개 남음)';
 
-    if (embeddedPostsDocument && typeof embeddedPostsDocument.generated_at === 'string') {
+    if (publicSafeMode) {
+      $('#local-status-pill').textContent = '공개 안전 모드 · 서버 저장 없음';
+    } else if (embeddedPostsDocument && typeof embeddedPostsDocument.generated_at === 'string') {
       $('#local-status-pill').textContent = '로컬 갱신 · ' + embeddedPostsDocument.generated_at.slice(5, 16);
     }
   }
@@ -230,6 +246,7 @@
 
   function addTask(message, source, photoMeta, shootingAddress) {
     const team = teams[selected];
+    invalidateLegalChecks('명령·자료 변경');
     tasks.unshift({
       teamId: team.id,
       team: team.name,
@@ -282,10 +299,11 @@
   function buildExportPayload(isReviewed) {
     return {
       export_type: isReviewed ? 'reviewed_release_package' : 'unreviewed_session_draft',
-      review_status: isReviewed ? 'HUMAN_VERIFIED_GATE_PASSED' : 'UNREVIEWED_DRAFT',
+      review_status: isReviewed ? 'CLIENT_SIDE_SELF_ATTESTED' : 'UNREVIEWED_CLIENT_DRAFT',
       exported_at: new Date().toISOString(),
       sender_shooting_address: getShootingAddress() || (postData.shooting_address || null),
-      disclaimer: '이 체크는 법률 자문이나 법적 무결성 보증이 아닙니다. 촬영 장소·저작권·초상권 책임은 발신자(운영자)가 직접 확인합니다.',
+      disclaimer: '브라우저의 자기확인 값이며 서버 서명이나 법률 자문이 아닙니다. 파일은 수정될 수 있으므로 법적 무결성의 증거로 사용할 수 없습니다.',
+      content_revision: contentRevision,
       ai_voice_notice: 'AI 합성 음성을 나중에 사용한다면 본인 음성·명시적 동의·합성 사실 표시를 별도로 확인해야 합니다. 현재 MVP는 실제 녹음 파일 관리만 지원합니다.',
       reviewer: { name: reviewerName || null, note: reviewerNote || null },
       legal_gate: {
@@ -308,7 +326,7 @@
         time: t.time
       })),
       voice_manifest: voiceFiles,
-      post_plan: postData
+      post_plan: publicSafeMode ? null : postData
     };
   }
 
@@ -553,7 +571,7 @@
       const count = checkedLegalCount();
       const allOk = count === legalGateDefs.length;
       title.textContent = '법적 게이트 & 검수본 내보내기 (' + count + '/5)';
-      sub.textContent = '5개 항목을 사람이 모두 확인해야 검수본 JSON 잠금이 해제됩니다.';
+      sub.textContent = '브라우저 자기확인 5개 항목입니다. 서버 서명·법률 판정이 아니며 콘텐츠 변경 시 초기화됩니다.';
       tabsEl.hidden = true;
 
       legalGateDefs.forEach((g) => {
@@ -576,7 +594,7 @@
       });
 
       body.appendChild(el('div', 'notice-amber', 'AI 합성 음성 별도 확인: AI 합성 음성을 나중에 사용한다면 본인 음성·명시적 동의·합성 사실 표시를 별도로 확인해야 합니다. 현재 MVP는 실제 녹음 파일 관리만 지원합니다.'));
-      body.appendChild(el('div', 'notice-red', '법적 고지: 이 체크는 법률 자문이나 법적 무결성 보증이 아닙니다. 특정 지역·상호를 고정하지 않고 보내는 사람이 직접 촬영한 주소·권리를 확인하는 구조입니다.'));
+      body.appendChild(el('div', 'notice-red', '법적 고지: 클라이언트에서 누구나 변경할 수 있는 자기확인입니다. 서버 서명·법률 판정·무결성 증거가 아니며, 게시 전 운영자가 원본과 권리를 다시 확인해야 합니다.'));
 
       const revGrid = el('div', 'grid-gap-8 mt-6');
       const nameInp = el('input', 'field-input');
@@ -687,6 +705,7 @@
     if (rawFiles.length && validFiles.length < rawFiles.length) {
       toast('허용 이미지(JPG/PNG/WebP/GIF/AVIF, 25MB 이하)만 미리봅니다. SVG 등 실행 가능 형식은 차단됩니다.');
     }
+    invalidateLegalChecks('사진 변경');
     attachedPhotos = validFiles.map((f) => ({ name: String(f.name || '').slice(0, 120), size_bytes: Number(f.size) || 0 }));
     updateStats();
     if (!validFiles.length) return;
@@ -697,6 +716,9 @@
     $('#drop-copy').hidden = true;
     toast('사진 ' + validFiles.length + '장을 브라우저 메모리에서 미리봅니다.');
   });
+
+  $('#shooting-address').addEventListener('input', () => invalidateLegalChecks('촬영 장소 변경'));
+  $('#brief').addEventListener('input', () => invalidateLegalChecks('기획 내용 변경'));
 
   $('#btn-open-plan').addEventListener('click', () => openDrawer('data'));
   $('#btn-open-legal').addEventListener('click', () => openDrawer('legal'));
@@ -730,6 +752,8 @@
       try {
         const parsed = JSON.parse(String(reader.result || '{}'));
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('invalid');
+        legalGateDefs.forEach((g) => { legalChecks[g.id] = false; });
+        contentRevision += 1;
         if (typeof parsed.sender_shooting_address === 'string') {
           const addrInput = $('#shooting-address');
           if (addrInput) addrInput.value = parsed.sender_shooting_address.slice(0, 160);
@@ -741,9 +765,7 @@
             if (t && item.active_managers != null) t.count = clampCount(item.active_managers, t.count);
           });
         }
-        if (parsed.legal_gate && parsed.legal_gate.checks && typeof parsed.legal_gate.checks === 'object') {
-          legalGateDefs.forEach((g) => { legalChecks[g.id] = Boolean(parsed.legal_gate.checks[g.id]); });
-        }
+        // Imported files are untrusted. Legal confirmations are never restored without a server signature.
         if (parsed.reviewer && typeof parsed.reviewer === 'object') {
           reviewerName = typeof parsed.reviewer.name === 'string' ? parsed.reviewer.name.slice(0, 80) : '';
           reviewerNote = typeof parsed.reviewer.note === 'string' ? parsed.reviewer.note.slice(0, 500) : '';
@@ -774,7 +796,7 @@
         renderOverviewLegalTags();
         updateStats();
         if (drawerMode) renderDrawerContent();
-        toast('세션 JSON을 현재 브라우저 세션으로 불러왔습니다.');
+        toast('세션을 불러왔습니다. 법적 확인은 보안을 위해 초기화되었습니다.');
       } catch (_) {
         toast('유효한 JSON 파일이 아닙니다.');
       }

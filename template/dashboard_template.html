@@ -5,18 +5,18 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="color-scheme" content="light">
   <meta name="referrer" content="no-referrer">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; font-src 'self'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; font-src 'self'; media-src 'none'; object-src 'none'; worker-src 'none'; child-src 'none'; frame-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none';">
   <title>CREATOR STUDIO · TikTok Agent Office</title>
   <link rel="stylesheet" href="assets/app.css?v=__ASSET_VERSION__">
 </head>
 <body>
   <div class="app">
     <header class="topbar">
-      <div class="brand"><div class="brand-mark">CS</div><div>CREATOR AGENT OFFICE<small>TikTok planning workspace · local MVP</small></div></div>
+      <div class="brand"><div class="brand-mark">CS</div><div>CREATOR AGENT OFFICE<small>TikTok planning workspace · public-safe browser MVP</small></div></div>
       <div class="top-actions">
         <button class="top-chip" id="btn-open-plan" type="button">기획·음성 자료</button>
         <button class="top-chip" id="btn-open-legal" type="button">⚖ 법적 게이트 <span id="top-gate-count">0/5</span></button>
-        <div class="status-pill" id="local-status-pill">로컬에서 실행 중</div>
+        <div class="status-pill" id="local-status-pill">공개 안전 모드 · 서버 저장 없음</div>
         <div class="avatar">C</div>
       </div>
     </header>
@@ -48,12 +48,12 @@
       </section>
 
       <section class="panel intake" id="panel-intake" aria-labelledby="input-title">
-        <div class="panel-head"><div><h3 id="input-title">촬영 주소·사진·글 반입</h3><p>브라우저 메모리에서만 미리봅니다.</p></div><div class="panel-kpi">LOCAL</div></div>
+        <div class="panel-head"><div><h3 id="input-title">촬영 장소·사진·글 반입</h3><p>브라우저 메모리에서만 미리봅니다.</p></div><div class="panel-kpi">LOCAL</div></div>
         <div class="intake-body">
           <label class="dropzone" id="dropzone"><input id="asset-input" type="file" accept="image/jpeg,image/png,image/webp,image/gif,image/avif" multiple><div id="drop-copy"><div class="drop-icon">▧</div><strong>직접 촬영한 사진 올리기</strong><small>JPG·PNG·WebP · 외부 전송 없음</small></div><img id="asset-preview" class="asset-preview" alt="선택한 사진 미리보기" hidden></label>
-          <input class="address-input" id="shooting-address" type="text" maxlength="160" placeholder="본인이 직접 촬영한 주소·장소 입력 (발신자 직접 기재)">
+          <input class="address-input" id="shooting-address" type="text" maxlength="160" placeholder="공공장소·동 단위만 입력 · 집 주소와 정밀 위치 금지">
           <textarea class="input-note" id="brief" placeholder="영상 아이디어, 참고 URL·스크린샷 메모, 원출처 정보를 적으세요."></textarea>
-          <div class="intake-warn">사진의 저작권·얼굴·개인정보를 자동 판정하지 않으며, 발신자가 촬영 주소와 권리를 직접 확인합니다.</div>
+          <div class="intake-warn">사진은 서버로 전송되지 않지만, 얼굴·번호판·집 주소·정밀 위치를 넣지 마세요. 게시 권리는 사용자가 직접 확인합니다.</div>
           <button class="action orange" id="brief-send" type="button">선택한 팀장에게 전달</button>
         </div>
       </section>
@@ -92,7 +92,7 @@
               <button class="action mint" id="btn-export-reviewed" type="button" disabled>검수본 내보내기 (잠금)</button>
               <button class="action ghost" id="btn-export-draft" type="button">변경분 JSON</button>
             </div>
-            <div class="mini-disclaimer">5개 항목을 사람이 모두 확인해야 검수본을 내보낼 수 있습니다. 이 체크는 법률 자문이나 법적 무결성 보증이 아닙니다.</div>
+            <div class="mini-disclaimer">브라우저 자기확인 5개 항목입니다. 콘텐츠가 바뀌면 초기화되며 서버 서명·법률 판정·무결성 증거가 아닙니다.</div>
           </div>
         </div>
       </section>

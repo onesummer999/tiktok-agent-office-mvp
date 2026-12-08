@@ -17,12 +17,16 @@ CSP_HEADER = (
     "default-src 'none'; "
     "script-src 'self'; "
     "style-src 'self'; "
-    "img-src 'self' blob: data:; "
+    "img-src 'self' blob:; "
     "connect-src 'none'; "
     "font-src 'self'; "
     "media-src 'none'; "
     "object-src 'none'; "
+    "worker-src 'none'; "
+    "child-src 'none'; "
+    "frame-src 'none'; "
     "frame-ancestors 'none'; "
+    "manifest-src 'none'; "
     "base-uri 'none'; "
     "form-action 'none';"
 )
@@ -44,8 +48,12 @@ class HardenedHandler(http.server.SimpleHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP_HEADER)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-XSS-Protection", "0")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), accelerometer=(), gyroscope=(), magnetometer=()")
+        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-DNS-Prefetch-Control", "off")
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
 

@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Creator Studio TikTok Agent Office MVP - 로컬 데이터 및 대시보드 갱신 스크립트 (보안 강화판)
 .DESCRIPTION
@@ -43,14 +43,17 @@ if (-not (Test-Path -LiteralPath $TemplatePath)) {
     throw "대시보드 템플릿을 찾을 수 없습니다: $TemplatePath"
 }
 
-if (Test-Path -LiteralPath $TemplateAssetsDir) {
-    $allowedAssetExts = @(".png", ".jpg", ".jpeg", ".webp", ".avif", ".ico", ".css", ".js")
-    Get-ChildItem -LiteralPath $TemplateAssetsDir -File -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($allowedAssetExts -contains $_.Extension.ToLowerInvariant()) {
-            Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $OutputAssetsDir $_.Name) -Force
-        }
+$publicAssetManifest = @("app.css", "app.js", "agent-orchestra-v3.png")
+foreach ($assetName in $publicAssetManifest) {
+    $sourceAsset = Join-Path $TemplateAssetsDir $assetName
+    if (-not (Test-Path -LiteralPath $sourceAsset -PathType Leaf)) {
+        throw "공개 자산 매니페스트 파일을 찾을 수 없습니다: $sourceAsset"
     }
+    Copy-Item -LiteralPath $sourceAsset -Destination (Join-Path $OutputAssetsDir $assetName) -Force
 }
+Get-ChildItem -LiteralPath $OutputAssetsDir -File -ErrorAction SilentlyContinue | Where-Object {
+    $publicAssetManifest -notcontains $_.Name
+} | Remove-Item -Force
 
 $deployHeadersPath = Join-Path $DeployDir "_headers"
 if (Test-Path -LiteralPath $deployHeadersPath) {
@@ -71,6 +74,9 @@ if (Test-Path -LiteralPath $PostJsonPath) {
                 $postLoadError = "input/generated_post.json 파일이 비어 있습니다."
             } else {
                 $postObj = $rawJson | ConvertFrom-Json
+                if ($null -eq $postObj -or $postObj -isnot [pscustomobject]) {
+                    throw "JSON 루트는 객체여야 합니다."
+                }
             }
         }
     } catch {
@@ -146,17 +152,44 @@ $combinedPayload = [ordered]@{
 $combinedJson = $combinedPayload | ConvertTo-Json -Depth 15
 [System.IO.File]::WriteAllText($InternalDataPath, $combinedJson, $Utf8NoBom)
 
+# output/은 인터넷 공개 전용이다. input/에서 읽은 기획·주소·원문 URL·음성 메타데이터를
+# 절대로 내장하지 않는다. 전체 데이터는 gitignore 대상인 data/mvp_data.json에만 남긴다.
+$publicPostsDoc = [ordered]@{
+    generated_at = $nowStr
+    mode         = "public_safe"
+    post         = $null
+    error        = $null
+}
+$publicGraphDoc = [ordered]@{
+    generated_at = $nowStr
+    mode         = "public_safe"
+    core_theme   = $null
+    nodes        = @()
+}
+$publicSignalsDoc = [ordered]@{
+    generated_at = $nowStr
+    mode         = "public_safe"
+    items        = @()
+}
+$publicVoiceDoc = [ordered]@{
+    generated_at = $nowStr
+    mode         = "public_safe"
+    policy       = "no_voice_metadata_in_public_output"
+    files        = @()
+}
+
 function Convert-SafeJson([object]$Obj) {
-    return ($Obj | ConvertTo-Json -Depth 15).Replace("</", "<\/")
+    $json = $Obj | ConvertTo-Json -Depth 15
+    return $json.Replace("&", "\u0026").Replace("<", "\u003c").Replace(">", "\u003e")
 }
 
 $templateHtml = [System.IO.File]::ReadAllText($TemplatePath, [System.Text.Encoding]::UTF8)
 $assetVersion = (Get-Date).ToString("yyyyMMddHHmmss")
 $replacements = [ordered]@{
-    "/*__POSTS_DATA__*/"   = Convert-SafeJson $postsDoc
-    "/*__GRAPH_DATA__*/"   = Convert-SafeJson $graphDoc
-    "/*__SIGNALS_DATA__*/" = Convert-SafeJson $signalsDoc
-    "/*__VOICE_DATA__*/"   = Convert-SafeJson $voiceDoc
+    "/*__POSTS_DATA__*/"   = Convert-SafeJson $publicPostsDoc
+    "/*__GRAPH_DATA__*/"   = Convert-SafeJson $publicGraphDoc
+    "/*__SIGNALS_DATA__*/" = Convert-SafeJson $publicSignalsDoc
+    "/*__VOICE_DATA__*/"   = Convert-SafeJson $publicVoiceDoc
     "__ASSET_VERSION__"    = $assetVersion
 }
 
@@ -189,7 +222,7 @@ if ($postLoadError) {
 }
 Write-Host " - 음성 파일 수  : $($voiceList.Count) 개 (파일명·크기·SHA-256 해시만 목록화)"
 Write-Host " - 캐릭터 아트   : $(if ($artExists) { 'output\assets\agent-orchestra-v3.png 준비됨' } else { '미발견 (template\assets\agent-orchestra-v3.png 필요)' })"
-Write-Host " - 내부 데이터   : $InternalDataPath (웹 루트 외부 분리)"
-Write-Host " - 웹 출력물     : $OutputIndexPath, $OutputHtmlPath"
+Write-Host " - 내부 데이터   : $InternalDataPath (gitignore · 웹 루트 외부)"
+Write-Host " - 공개 출력물   : $OutputIndexPath, $OutputHtmlPath (주소·원문·음성 메타데이터 제거)"
 Write-Host "====================================================" -ForegroundColor Cyan
 Write-Host ""
