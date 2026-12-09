@@ -1,6 +1,6 @@
 # Oracle Compute 공개 배포 보안 기준
 
-이 문서는 Creator Studio 정적 사이트를 Oracle Cloud Infrastructure(OCI)에 공개할 때의 최소 기준입니다. 실제 배포 전 모든 항목을 충족해야 합니다.
+이 문서는 Creator Studio 정적 사이트를 Oracle Cloud Infrastructure(OCI)에 공개할 때의 최소 기준입니다. 실제 배포 전 모든 항목을 충족해야 합니다. 정부 가이드 항목별 적용 상태와 증적은 [KISA 2026 통제 매핑표](kisa-2026-control-matrix.md)에서 관리합니다.
 
 ## 1. 권장 구조
 
@@ -37,7 +37,8 @@
 - 배포 전용 비로그인 계정 또는 최소 권한 계정을 사용합니다.
 - Nginx worker가 웹 루트에 쓸 수 없도록 소유권과 권한을 고정합니다.
 - OS 방화벽에서도 80/443만 허용하고, 22번은 Bastion/관리자 IP만 허용합니다.
-- 자동 보안 업데이트와 logrotate를 활성화합니다.
+- 자동 보안 업데이트를 활성화하고 `deploy/logrotate-creator-office.example`을 검토·설치합니다.
+- `deploy/sshd-hardening.conf.example`은 기존 SSH 세션을 유지한 상태에서 `sshd -t`와 새 접속을 검증한 뒤 적용합니다.
 - 로그에는 IP가 포함되므로 목적과 보존기간을 정하고 최소 기간만 보관합니다.
 - OCI 메타데이터 서비스 접근은 필요한 프로세스만 허용합니다.
 
@@ -81,6 +82,8 @@ output/assets/agent-orchestra-v3.png
 - 22번이 인터넷 전체에 노출되지 않았는지 외부 포트 점검을 합니다.
 - 공개 HTML에 촬영 주소, 원문 URL, 음성 파일명·해시가 없는지 다시 확인합니다.
 - Cloud Guard와 Vulnerability Scanning의 미해결 High/Critical 항목이 없어야 합니다.
+- VM에서 `sudo bash deploy/verify-oracle-host.sh <실제도메인>`과 동일한 검증 스크립트를 실행하고 결과를 보관합니다.
+- GitHub `main` Ruleset에서 PR과 `static-security` 검사를 필수로 지정합니다.
 
 ## 공식 참고자료
 

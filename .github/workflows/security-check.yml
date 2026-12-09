@@ -2,7 +2,7 @@ name: Security checks
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "codex/**"]
   pull_request:
   workflow_dispatch:
 
@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Checkout without persisted credentials
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
 
@@ -25,10 +25,23 @@ jobs:
           set -euo pipefail
           expected="$(mktemp)"
           actual="$(mktemp)"
-          printf '%s\n'             output/_headers             output/dashboard.html             output/index.html             output/assets/agent-orchestra-v3.png             output/assets/app.css             output/assets/app.js | sort > "$expected"
+          printf '%s\n' output/_headers output/dashboard.html output/index.html output/assets/agent-orchestra-v3.png output/assets/app.css output/assets/app.js | sort > "$expected"
           find output -type f -print | sort > "$actual"
           if ! diff -u "$expected" "$actual"; then
             echo "Unexpected file found in public output/"
+            exit 1
+          fi
+
+      - name: Block forbidden tracked files
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git ls-files | grep -E '(^|/)(\.env($|\.)|secrets/|input/|data/|logs/)|\.(pem|key|pfx|p12|log)$'; then
+            echo "Forbidden private file is tracked"
+            exit 1
+          fi
+          if git ls-files --stage output | awk '$1 == "120000" { found=1 } END { exit(found ? 0 : 1) }'; then
+            echo "Symlink found in public output/"
             exit 1
           fi
 
@@ -60,3 +73,13 @@ jobs:
             echo "Executable inline script found"
             exit 1
           fi
+
+      - name: Validate deployment security files
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n deploy/verify-oracle-host.sh
+          grep -q 'PasswordAuthentication no' deploy/sshd-hardening.conf.example
+          grep -q 'PermitRootLogin no' deploy/sshd-hardening.conf.example
+          grep -q 'rotate 30' deploy/logrotate-creator-office.example
+          grep -q 'ssl_reject_handshake on' deploy/nginx-hardened.conf.example

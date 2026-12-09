@@ -49,4 +49,6 @@ Nginx 예시는 `deploy/nginx-hardened.conf.example`이며 다음을 전제로 �
 - TLS와 보안 헤더 외부 점검
 - GitHub 저장소 공개 전 커밋 이력의 비밀값 검사
 
-상세 보안 정책은 [SECURITY.md](SECURITY.md)를 참고하세요.
+상세 보안 정책은 [SECURITY.md](SECURITY.md), 정부 가이드 통제 매핑과 운영 증적은 [KISA 2026 통제 매핑표](deploy/kisa-2026-control-matrix.md)를 참고하세요.
+
+> 이 구성은 KISA·개인정보보호위원회 가이드를 참고한 자체 점검 기준이며, 정부 인증·ISMS 인증 또는 법적 적합성 보증이 아닙니다.
