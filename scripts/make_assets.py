@@ -24,6 +24,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from src.config import get_settings  # noqa: E402
+from src.digests import stage_digest  # noqa: E402
+from src.leads import LEADS  # noqa: E402
 from src.pipeline import Pipeline  # noqa: E402
 from src.schemas import Market, PhotoSignals, Purpose  # noqa: E402
 from src.utils.imaging import analyze_photo  # noqa: E402
@@ -180,7 +182,18 @@ def sample_report():
         security_evidence={},
         masked_entities=[],
     )
-    return result.report
+    return result
+
+
+def sample_digests(result) -> dict:
+    """The same card digests the live desk shows, from this real report."""
+    digests = {}
+    for run in result.report.meta.runs:
+        output = getattr(result.report, run.agent)
+        digest = stage_digest(run.agent, output)
+        digest["ms"] = run.duration_ms
+        digests[run.agent] = digest
+    return digests
 
 
 # --------------------------------------------------------------------------- #
@@ -365,198 +378,356 @@ def social_preview() -> Image.Image:
 # --------------------------------------------------------------------------- #
 # 3. dashboard capture
 # --------------------------------------------------------------------------- #
-def dashboard(report) -> Image.Image:
-    width, height = 1440, 980
-    img = background(width, height, glow=(0.8, 0.0))
+PAPER = (247, 242, 231)
+PAPER_LINE = (221, 211, 189)
+INK = (34, 36, 42)
+INK_2 = (77, 81, 92)
+INK_3 = (124, 128, 138)
+GOLD = (139, 122, 82)
+
+
+def _cover(image: Image.Image, width: int, height: int, anchor: float = 0.12) -> Image.Image:
+    ratio = max(width / image.width, height / image.height)
+    resized = image.resize((round(image.width * ratio), round(image.height * ratio)), Image.LANCZOS)
+    left = (resized.width - width) // 2
+    top = max(0, min(resized.height - height, round((resized.height - height) * anchor)))
+    return resized.crop((left, top, left + width, top + height))
+
+
+def _paste_rounded(canvas: Image.Image, image: Image.Image, box, radius: int) -> None:
+    width = box[2] - box[0]
+    height = box[3] - box[1]
+    mask = Image.new("L", (width, height), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width - 1, height - 1], radius=radius, fill=255)
+    canvas.paste(image, (box[0], box[1]), mask)
+
+
+def _dashed(draw, start, end, color=PAPER_LINE, dash=4, gap=3) -> None:
+    x = start[0]
+    while x < end[0]:
+        draw.line([(x, start[1]), (min(x + dash, end[0]), start[1])], fill=color)
+        x += dash + gap
+
+
+def _chip(draw, xy, label, color=MUTED, size=9, anchor_right=False):
+    f = font(size, True)
+    width = draw.textlength(label, font=f) + 18
+    height = size + 12
+    x, y = xy
+    if anchor_right:
+        x -= width
+    rounded(draw, (x, y, x + width, y + height), radius=height // 2, fill=None, outline=color)
+    text(draw, (x + 9, y + 5), label, size, color, mono=True)
+    return width
+
+
+def dashboard(report, digests: dict) -> Image.Image:
+    width, height = 1440, 1520
+    img = background(width, height, glow=(0.86, -0.02))
     draw = ImageDraw.Draw(img)
+    leads = list(LEADS)
 
-    # topbar
-    draw.rectangle([0, 0, width, 66], fill=(12, 14, 20))
-    draw.line([(0, 66), (width, 66)], fill=(30, 36, 48))
-    rounded(draw, (32, 14, 72, 54), 12, (30, 60, 50), ACCENT_DIM)
-    text(draw, (52, 33), "P", 20, ACCENT, bold=True, anchor="mm")
-    text(draw, (86, 18), "LOCAL → GLOBAL PREVIS", 13, TEXT, bold=True)
-    text(draw, (86, 38), "사진 한 장 + 메모 한 줄 → 숏폼·웹툰 콘티", 11, MUTED)
-    pill(draw, (1150, 22), "v1.0.0", ACCENT, 10)
-    pill(draw, (1214, 22), "No render · No paid API", MUTED, 10)
+    # -- topbar ------------------------------------------------------------
+    draw.rectangle([0, 0, width, 64], fill=(12, 14, 20))
+    draw.line([(0, 64), (width, 64)], fill=(30, 36, 48))
+    rounded(draw, (40, 13, 78, 51), 11, (30, 60, 50), ACCENT_DIM)
+    text(draw, (59, 32), "P", 18, ACCENT, bold=True, anchor="mm")
+    text(draw, (92, 15), "PREVIS OPS DESK", 13, TEXT, bold=True)
+    text(draw, (92, 35), "LOCAL → GLOBAL · 팀장 5명 라이브 데스크", 10.5, MUTED)
 
-    # left panel
-    rounded(draw, (32, 88, 468, 944), 16, (17, 20, 28), LINE)
-    text(draw, (56, 108), "새 프리비즈", 19, TEXT, bold=True)
-    text(draw, (56, 136), "사진과 상황 메모를 넣으면 5개 에이전트가 순차로 돕니다.", 10, MUTED)
+    x = width - 40
+    x -= _chip(draw, (x, 24), "v1.0.0", MUTED, 9, True) + 8
+    x -= _chip(draw, (x, 24), "$0 / run", MUTED, 9, True) + 8
+    x -= _chip(draw, (x, 24), "오프라인 · 외부 호출 없음", MUTED, 9, True) + 8
+    x -= _chip(draw, (x, 24), "엔진 rule-based", ACCENT, 9, True) + 8
+    x -= _chip(draw, (x, 24), "● LIVE", ACCENT, 9, True) + 8
 
-    text(draw, (56, 166), "01 · 사진", 10, MUTED, mono=True)
-    photo = Image.open(OUT_DIR / "sample-input.jpg").convert("RGB")
-    # cover-crop into 392x150
-    target = (392, 168)
-    ratio = max(target[0] / photo.width, target[1] / photo.height)
-    resized = photo.resize((int(photo.width * ratio) + 1, int(photo.height * ratio) + 1), Image.LANCZOS)
-    left = (resized.width - target[0]) // 2
-    top_crop = max(0, min(resized.height - target[1], int(resized.height * 0.60) - target[1] // 2))
-    cropped = resized.crop((left, top_crop, left + target[0], top_crop + target[1]))
-    img.paste(cropped, (56, 186))
-    rounded(draw, (56, 186, 448, 354), 12, None, (58, 70, 90))
-    pill(draw, (330, 322), "다른 사진 선택", TEXT_2, 9)
-
-    text(draw, (56, 372), "02 · 상황 메모", 10, MUTED, mono=True)
-    rounded(draw, (56, 392, 448, 480), 10, (22, 26, 36), LINE)
-    memo = "퇴근하고 편의점에서 컵라면 끓여 먹는 중.\n옆자리 공시생이 삼각김밥 먹고 있음."
-    y = 406
-    for line in memo.split("\n"):
-        text(draw, (68, y), line, 12, TEXT_2)
-        y += 21
-    text(draw, (356, 458), "44/600", 9, MUTED, mono=True)
-
-    text(draw, (56, 498), "03 · 타깃 시장", 10, MUTED, mono=True)
-    for i, (code, label) in enumerate((("PH", "Philippines"), ("TW", "Taiwan"), ("EU", "Europe"))):
-        x0 = 56 + i * 134
-        rounded(draw, (x0, 518, x0 + 124, 562), 10, (28, 52, 45), ACCENT)
-        text(draw, (x0 + 12, 524), code, 12, ACCENT, bold=True, mono=True)
-        text(draw, (x0 + 12, 544), label, 9, TEXT_2)
-
-    text(draw, (56, 580), "04 · 용도", 10, MUTED, mono=True)
-    rounded(draw, (56, 600, 448, 638), 10, (22, 26, 36), LINE)
-    text(draw, (68, 611), "개인 기록 / 포트폴리오", 12, TEXT_2)
-    text(draw, (428, 611), "▾", 11, MUTED)
-
-    # primary button (gradient-ish two-layer)
-    rounded(draw, (56, 660, 448, 704), 12, (88, 214, 176))
-    text(draw, (252, 682), "프리비즈 생성", 14, (4, 18, 12), bold=True, anchor="mm")
-
+    # -- hero --------------------------------------------------------------
+    text(draw, (40, 86), "TEAM LEAD DESK · 5 PERSONAS", 9, ACCENT, mono=True)
+    text(draw, (40, 104), "퇴근길 사진 한 장을,", 33, TEXT, bold=True)
+    name_width = text(draw, (40, 148), "다섯 명이", 33, ACCENT, bold=True)
+    text(draw, (40 + name_width, 148), " 일해서 콘티로", 33, TEXT, bold=True)
     paragraph(
         draw,
-        (56, 718),
-        "사진은 EXIF를 제거해 다시 인코딩하고, 세션 폴더는 30분 뒤 자동 삭제됩니다. 외부 API로 전송되지 않습니다.",
-        9,
-        MUTED,
-        max_width=390,
+        (40, 202),
+        "사진과 상황 메모를 넘기면 다섯 팀장이 순서대로 일합니다. 지금 누가 붙잡고 있는지, "
+        "끝난 팀장이 무엇을 내놓았는지 카드와 로그에 바로 남습니다.",
+        12.5,
+        TEXT_2,
+        max_width=760,
         leading=1.6,
     )
 
-    # stepper
-    draw.line([(56, 772), (448, 772)], fill=(30, 36, 48))
-    steps = [("Discovery", "2ms"), ("Director", "1ms"), ("Storyteller", "0ms"), ("Finance", "0ms"), ("Legal", "0ms")]
-    y = 790
-    for label, ms in steps:
-        draw.ellipse([56, y + 3, 65, y + 12], fill=ACCENT)
-        text(draw, (74, y), label, 11, TEXT_2)
-        text(draw, (420, y), ms, 9, MUTED, mono=True, anchor="ra")
-        y += 26
+    facts = [
+        ("파이프라인", "순차 5단계 · 실측 시간"),
+        ("엔진", "rule-based · 오프라인"),
+        ("비용", "$0 · 토큰 과금 없음"),
+        ("보관", "30분 뒤 자동 삭제"),
+    ]
+    fx = 40
+    for key, value in facts:
+        box_w = draw.textlength(value, font=font(11)) + 26
+        rounded(draw, (fx, 256, fx + box_w, 298), 10, (18, 21, 29), LINE)
+        text(draw, (fx + 12, 262), key, 8, MUTED, mono=True)
+        text(draw, (fx + 12, 276), value, 11, TEXT_2)
+        fx += box_w + 8
 
-    text(draw, (56, 922), "agent 04 · finance", 9, MUTED, mono=True)
+    # orbit
+    cx, cy = 1238, 196
+    for radius, color, dashed in ((104, (123, 241, 192, 40), False), (76, (142, 166, 255, 40), False), (48, (255, 255, 255, 22), True)):
+        if dashed:
+            for step in range(0, 360, 12):
+                draw.arc([cx - radius, cy - radius, cx + radius, cy + radius], step, step + 5, fill=color, width=1)
+        else:
+            draw.ellipse([cx - radius, cy - radius, cx + radius, cy + radius], outline=color, width=1)
+    draw.ellipse([cx - 34, cy - 34, cx + 34, cy + 34], fill=(18, 26, 30), outline=ACCENT_DIM)
+    text(draw, (cx, cy - 10), "5", 24, ACCENT, bold=True, mono=True, anchor="mm")
+    text(draw, (cx, cy + 14), "LEADS", 7, MUTED, mono=True, anchor="mm")
 
-    # right panel
-    rounded(draw, (492, 88, 1408, 944), 16, (17, 20, 28), LINE)
-    text(draw, (518, 108), "PREVIS REPORT · " + report.meta.report_id.upper(), 9, ACCENT, mono=True)
-    text(draw, (518, 126), "24시 편의점 · convenience store", 22, TEXT, bold=True)
+    import math
+
+    for index in range(5):
+        angle = math.radians(-90 + index * 72)
+        px = cx + math.cos(angle) * 104
+        py = cy + math.sin(angle) * 104
+        if index <= 1:
+            color = ACCENT
+        elif index == 2:
+            color = WARN
+        else:
+            color = (74, 85, 102)
+        draw.ellipse([px - 4.5, py - 4.5, px + 4.5, py + 4.5], fill=color)
+        if index <= 2:
+            draw.ellipse([px - 8, py - 8, px + 8, py + 8], outline=color, width=1)
+
+    # -- board -------------------------------------------------------------
+    text(draw, (40, 330), "팀장 보드", 15, TEXT, bold=True)
     text(
         draw,
-        (518, 158),
-        "PH · TW · EU   /   personal   /   6ms   /   " + report.meta.created_at.strftime("%Y. %m. %d. %H:%M"),
+        (40, 353),
+        "카드를 누르면 그 팀장에게 명령이 갑니다. 파이프라인은 순차 의존이라 선택과 상관없이 다섯 명이 모두 실행됩니다.",
         10,
         MUTED,
-        mono=True,
     )
-    for i, label in enumerate(("Markdown", "JSON", "세션 삭제")):
-        x0 = 1112 + i * 92
-        rounded(draw, (x0, 120, x0 + 84, 150), 9, (22, 26, 36), LINE)
-        text(draw, (x0 + 42, 135), label, 9, TEXT_2, anchor="mm")
+    text(draw, (1400, 334), "● 대기     ● 작업 중     ● 완료", 9, MUTED, mono=True, anchor="ra")
 
-    # tabs
-    tabs = [("개요", True), ("연출", False), ("스토리", False), ("수익", False), ("보안·법률", False)]
-    x = 518
-    draw.line([(518, 216), (1384, 216)], fill=LINE)
-    for label, active in tabs:
-        w = draw.textlength(label, font=font(11)) + 26
-        text(draw, (x + 13, 190), label, 11, TEXT if active else MUTED, bold=active)
-        if active:
-            draw.line([(x + 12, 214), (x + w - 12, 214)], fill=ACCENT, width=2)
-        x += w + 6
+    card_top = 380
+    card_h = 342
+    card_w = 262
+    gap = 12
+    running_index = 2
 
-    # summary
-    draw.rectangle([518, 234, 521, 296], fill=ACCENT)
-    ko_lines = wrap(draw, report.discovery.summary_ko, 11.5, 846)
-    y = 234
-    for line in ko_lines[:2]:
-        text(draw, (532, y), line, 11.5, TEXT)
-        y += 19
-    en_lines = wrap(draw, report.discovery.summary_en, 9.5, 846)[:2]
-    for j, line in enumerate(en_lines):
-        text(draw, (532, y + 1 + j * 14), line, 9.5, MUTED)
+    for index, lead in enumerate(leads):
+        x0 = 40 + index * (card_w + gap)
+        x1 = x0 + card_w
+        y0, y1 = card_top, card_top + card_h
 
-    # stats
-    stats = [
-        ("CATEGORY", "24시 편의점", "0.72 conf"),
-        ("NARRATIVE LOAD", "medium", ""),
-        ("RUNTIME", "21–30 sec", ""),
-        ("HOOK WINDOW", "1.5 sec", ""),
-        ("KEYWORDS", "9", ""),
-        ("MARKETS", "PH TW EU", ""),
+        draw.rounded_rectangle([x0 + 2, y0 + 6, x1 + 2, y1 + 8], radius=14, fill=(5, 6, 9))
+        rounded(draw, (x0, y0, x1, y1), 14, PAPER, (0, 0, 0))
+
+        photo = _cover(Image.open(ROOT / "static" / "img" / "leads" / lead.image).convert("RGB"), card_w, 158)
+        _paste_rounded(img, photo, (x0, y0, x1, y0 + 158), 14)
+
+        # paper fade at the foot of the portrait
+        fade = Image.new("RGBA", (card_w, 54), (0, 0, 0, 0))
+        fd = ImageDraw.Draw(fade)
+        for row in range(54):
+            alpha = int(255 * (row / 54) ** 1.6)
+            fd.line([(0, row), (card_w, row)], fill=PAPER + (alpha,))
+        img.paste(fade, (x0, y0 + 104), fade)
+
+        text(draw, (x0 + 12, y0 + 10), "0" + str(index + 1), 9, INK_3, mono=True)
+
+        done = index < running_index
+        running = index == running_index
+        if running:
+            band = Image.new("RGBA", (card_w, 158), (255, 207, 112, 0))
+            bd = ImageDraw.Draw(band)
+            for row in range(158):
+                distance = abs(row - 96) / 158
+                bd.line([(0, row), (card_w, row)], fill=(255, 207, 112, int(90 * max(0, 1 - distance * 1.6))))
+            img.paste(band, (x0, y0), band)
+            draw.line([(x0, y0 + 96), (x1, y0 + 96)], fill=(255, 224, 150), width=2)
+
+        state = "완료" if done else ("작업 중" if running else "대기")
+        pill_w = draw.textlength(state, font=font(8.5, True)) + 22
+        pill_fill = (227, 246, 236) if done else ((255, 244, 216) if running else (255, 255, 252))
+        pill_line = (182, 220, 199) if done else ((233, 207, 149) if running else PAPER_LINE)
+        pill_ink = (20, 106, 75) if done else ((122, 90, 16) if running else INK_2)
+        rounded(draw, (x1 - 10 - pill_w, y0 + 10, x1 - 10, y0 + 30), 10, pill_fill, pill_line)
+        dot_color = (23, 151, 106) if done else ((217, 155, 22) if running else (168, 163, 150))
+        draw.ellipse([x1 - 10 - pill_w + 8, y0 + 17, x1 - 10 - pill_w + 14, y0 + 23], fill=dot_color)
+        text(draw, (x1 - 10 - pill_w + 17, y0 + 13), state, 8.5, pill_ink, mono=True)
+
+        text(draw, (x0 + 12, y0 + 150), lead.role.upper(), 8, GOLD, mono=True)
+        text(draw, (x0 + 12, y0 + 164), lead.name, 16, INK, bold=True)
+        text(draw, (x0 + 12, y0 + 188), lead.title, 9.5, INK_3)
+
+        draw.line([(x0 + 12, y0 + 212), (x1 - 12, y0 + 212)], fill=PAPER_LINE)
+        digest = digests.get(lead.agent_id)
+        metric = digest["metric"] if digest and done else None
+        value_text = str(metric["value"]) if metric else "—"
+        text(draw, (x0 + 12, y0 + 222), value_text, 23, INK if not running else (176, 119, 8), bold=True, mono=True)
+        unit_w = draw.textlength(value_text, font=font(23, True))
+        text(draw, (x0 + 16 + unit_w, y0 + 232), lead.metric_unit, 9.5, INK_2)
+        text(draw, (x1 - 12, y0 + 226), lead.metric_label, 8, INK_3, mono=True, anchor="ra")
+
+        filled = min(10, int(metric["value"])) if metric else 0
+        tick_w = (card_w - 24 - 9 * 3) / 10
+        for tick in range(10):
+            tx = x0 + 12 + tick * (tick_w + 3)
+            color = (38, 48, 44) if tick < filled else (220, 210, 189)
+            if running and tick == 0:
+                color = (220, 210, 189)
+            draw.rounded_rectangle([tx, y0 + 258, tx + tick_w, y0 + 261], radius=1.5, fill=color)
+
+        summary = digest["summary"] if digest and done else ("실행 대기" if not running else "지금 이 팀장이 붙잡고 있습니다")
+        lines = wrap(draw, summary, 9.5, card_w - 24)
+        for row, line in enumerate(lines[:2]):
+            text(draw, (x0 + 12, y0 + 272 + row * 14), line, 9.5, INK_2)
+
+        draw.line([(x0, y1 - 30), (x1, y1 - 30)], fill=PAPER_LINE)
+        action = "결과 보기" if done else "선택"
+        text(draw, (x0 + 12, y1 - 21), action, 8.5, GOLD if not done else (20, 106, 75), mono=True)
+        ms_text = (str(digests[lead.agent_id]["ms"]) + "ms") if digest and done else ""
+        text(draw, (x1 - 12, y1 - 21), ms_text, 8.5, INK_3, mono=True, anchor="ra")
+
+    # -- command panel -----------------------------------------------------
+    panel_top = 748
+    panel_bottom = 1330
+    left_x0, left_x1 = 40, 412
+    rounded(draw, (left_x0, panel_top, left_x1, panel_bottom), 16, (17, 20, 28), LINE)
+    text(draw, (left_x0 + 20, panel_top + 18), "명령 패널", 15, TEXT, bold=True)
+    text(draw, (left_x0 + 20, panel_top + 40), "사진 · 메모 · 시장을 넘기면 팀장들이 순서대로 붙습니다.", 9.5, MUTED)
+
+    text(draw, (left_x0 + 20, panel_top + 62), "01 · 사진", 8.5, MUTED, mono=True)
+    photo = _cover(Image.open(OUT_DIR / "sample-input.jpg").convert("RGB"), left_x1 - left_x0 - 40, 112, anchor=0.62)
+    _paste_rounded(img, photo, (left_x0 + 20, panel_top + 78, left_x1 - 20, panel_top + 190), 11)
+    rounded(draw, (left_x0 + 20, panel_top + 78, left_x1 - 20, panel_top + 190), 11, None, (58, 70, 90))
+
+    text(draw, (left_x0 + 20, panel_top + 204), "02 · 상황 메모", 8.5, MUTED, mono=True)
+    rounded(draw, (left_x0 + 20, panel_top + 220, left_x1 - 20, panel_top + 282), 10, (22, 26, 36), LINE)
+    for row, line in enumerate(("퇴근하고 편의점에서 컵라면 끓여 먹는 중.", "옆자리 공시생이 삼각김밥 먹고 있음.")):
+        text(draw, (left_x0 + 32, panel_top + 230 + row * 17), line, 10, TEXT_2)
+    text(draw, (left_x1 - 34, panel_top + 264), "44/600", 8, MUTED, mono=True, anchor="ra")
+
+    text(draw, (left_x0 + 20, panel_top + 296), "03 · 타깃 시장", 8.5, MUTED, mono=True)
+    for index, (code, label) in enumerate((("PH", "Philippines"), ("TW", "Taiwan"), ("EU", "Europe"))):
+        bx = left_x0 + 20 + index * 118
+        rounded(draw, (bx, panel_top + 312, bx + 110, panel_top + 350), 10, (26, 48, 42), ACCENT_DIM)
+        text(draw, (bx + 11, panel_top + 317), code, 11, ACCENT, bold=True, mono=True)
+        text(draw, (bx + 11, panel_top + 332), label, 8, TEXT_2)
+
+    text(draw, (left_x0 + 20, panel_top + 362), "04 · 용도", 8.5, MUTED, mono=True)
+    rounded(draw, (left_x0 + 20, panel_top + 378, left_x1 - 20, panel_top + 412), 10, (22, 26, 36), LINE)
+    text(draw, (left_x0 + 32, panel_top + 388), "개인 기록 / 포트폴리오", 10, TEXT_2)
+    text(draw, (left_x1 - 34, panel_top + 388), "▾", 9, MUTED, anchor="ra")
+
+    rounded(draw, (left_x0 + 20, panel_top + 424, left_x1 - 20, panel_top + 460), 10, (16, 30, 26), ACCENT_DIM)
+    text(draw, (left_x0 + 34, panel_top + 432), "▸ 선택 없음 · 다섯 팀장 전원에게 전달합니다.", 9, TEXT_2)
+    rounded(draw, (left_x0 + 20, panel_top + 470, left_x1 - 20, panel_top + 508), 11, (88, 214, 176))
+    text(draw, ((left_x0 + left_x1) / 2, panel_top + 489), "다섯 팀장에게 전달", 12.5, (4, 18, 12), bold=True, anchor="mm")
+
+    paragraph(
+        draw,
+        (left_x0 + 20, panel_top + 520),
+        "사진은 EXIF를 제거해 다시 인코딩하고, 세션 폴더는 30분 뒤 자동 삭제됩니다. 외부 API로 전송되지 않습니다.",
+        8.5,
+        MUTED,
+        max_width=left_x1 - left_x0 - 40,
+        leading=1.6,
+    )
+
+    # -- live panel --------------------------------------------------------
+    live_x0, live_x1 = 424, 1400
+    rounded(draw, (live_x0, panel_top, live_x1, panel_bottom), 16, (17, 20, 28), LINE)
+    text(draw, (live_x0 + 20, panel_top + 18), "라이브 진행", 15, TEXT, bold=True)
+    text(draw, (live_x0 + 20, panel_top + 40), "끝난 팀장부터 카드에 결과가 쌓입니다. 지연 없이 실제 실행 순서 그대로.", 9.5, MUTED)
+    text(draw, (live_x1 - 96, panel_top + 18), "ZONE", 8, MUTED, mono=True)
+    text(draw, (live_x1 - 96, panel_top + 30), "2", 22, ACCENT, bold=True, mono=True)
+    text(draw, (live_x1 - 82, panel_top + 38), "/5", 10, MUTED, mono=True)
+
+    bar_y = panel_top + 66
+    rounded(draw, (live_x0 + 20, bar_y, live_x1 - 20, bar_y + 6), 3, (27, 32, 43), (30, 36, 48))
+    fill_w = int((live_x1 - 20 - (live_x0 + 20)) * 0.4)
+    draw.rounded_rectangle([live_x0 + 20, bar_y, live_x0 + 20 + fill_w, bar_y + 6], radius=3, fill=ACCENT)
+    text(draw, (live_x0 + 20, bar_y + 12), "3단계 · 엘레노어 보스 라이터 팀장 작업 중", 8.5, MUTED, mono=True)
+    text(draw, (live_x1 - 20, bar_y + 12), "7.6s", 8.5, TEXT_2, mono=True, anchor="ra")
+
+    stream_top = panel_top + 96
+    stream_bottom = stream_top + 236
+    rounded(draw, (live_x0 + 20, stream_top, live_x1 - 20, stream_bottom), 11, (11, 14, 20), LINE)
+    draw.rectangle([live_x0 + 21, stream_top + 1, live_x1 - 21, stream_top + 27], fill=(20, 24, 32))
+    text(draw, (live_x0 + 32, stream_top + 9), "STREAM", 8, ACCENT, mono=True)
+    text(draw, (live_x1 - 32, stream_top + 9), "표시 페이싱 600ms/단계 · 각 줄의 ms는 실제 실행 시간", 8, MUTED, mono=True, anchor="ra")
+
+    log_rows = [
+        ("15:41:02.118", "system", "파이프라인 준비 · 5명 순차 실행 · 엔진 rule-based", MUTED),
+        ("15:41:02.121", "discovery", "▸ 시작 · 0.3s Ontology Analyst", BLUE),
+        ("15:41:02.724", "discovery", "완료 1ms · 오프닝 훅 비트 5비트 · '24시 편의점' 장면을 'Paradox Claim' 구조로 읽음.", ACCENT),
+        ("15:41:02.726", "video", "▸ 시작 · 10-year TikTok Director", BLUE),
+        ("15:41:03.328", "video", "완료 0ms · 연출 컷 8컷 · 총 24초·8컷·104BPM·9:16.", ACCENT),
+        ("15:41:03.330", "writer", "▸ 시작 · 30-year Global Storyteller", BLUE),
+        ("15:41:03.332", "writer", "실행 중 … 4컷 웹툰 + 숏폼 스크립트 작성", TEXT_2),
+        ("15:41:03.334", "finance", "대기 · 재무 부장 (앞 단계 산출물을 입력으로 받습니다)", (85, 94, 108)),
+        ("15:41:03.334", "legal_security", "대기 · 법률·보안 부장", (85, 94, 108)),
     ]
-    x = 518
-    for key, value, sub in stats:
-        rounded(draw, (x, 306, x + 138, 368), 11, (22, 26, 36), LINE)
-        text(draw, (x + 12, 316), key, 8, MUTED, mono=True)
-        text(draw, (x + 12, 334), value, 13, TEXT, bold=True)
-        if sub:
-            text(draw, (x + 12, 350), sub, 8, MUTED, mono=True)
-        x += 144
+    row_y = stream_top + 36
+    for stamp, agent, message, color in log_rows:
+        text(draw, (live_x0 + 32, row_y), stamp, 8, (91, 102, 117), mono=True)
+        text(draw, (live_x0 + 116, row_y), agent, 8, BLUE if agent != "discovery" else BLUE, mono=True)
+        text(draw, (live_x0 + 216, row_y), message[:118], 8, color, mono=True)
+        row_y += 18
 
-    # ontology
-    text(draw, (518, 388), "온톨로지", 13, TEXT, bold=True)
-    text(draw, (1394, 390), "agent 01", 9, MUTED, mono=True, anchor="ra")
-    rows = [
-        ("core object", report.discovery.ontology.core_object),
-        ("cultural point", report.discovery.ontology.cultural_point),
-        ("tension", report.discovery.ontology.tension),
-        ("payoff", report.discovery.ontology.payoff),
-    ]
-    box_top = 410
-    y = box_top + 12
-    row_heights = []
-    for key, value in rows:
-        lines = wrap(draw, value, 10.5, 660)
-        row_heights.append(16 * len(lines) + 14)
-    box_bottom = box_top + sum(row_heights) + 8
-    rounded(draw, (518, box_top, 1394, box_bottom), 11, (22, 26, 36), LINE)
-    for (key, value), height in zip(rows, row_heights):
-        text(draw, (530, y), key.upper(), 8, MUTED, mono=True)
-        lines = wrap(draw, value, 10.5, 660)
-        for j, line in enumerate(lines):
-            text(draw, (700, y - 2 + j * 16), line, 10.5, TEXT_2)
-        y += height
-        draw.line([(530, y - 8), (1382, y - 8)], fill=(30, 36, 48))
+    queue_top = stream_bottom + 18
+    text(draw, (live_x0 + 20, queue_top), "실행 대기열", 11, TEXT, bold=True)
+    text(draw, (live_x1 - 20, queue_top + 2), "앞 팀장의 산출물이 다음 팀장의 입력입니다", 8, MUTED, mono=True, anchor="ra")
+    row_y = queue_top + 24
+    for index, lead in enumerate(leads):
+        state = "완료" if index < 2 else ("작업 중" if index == 2 else "대기")
+        state_color = ACCENT if index < 2 else (WARN if index == 2 else MUTED)
+        fill = (20, 30, 26) if index < 2 else ((33, 30, 20) if index == 2 else (22, 26, 36))
+        outline = ACCENT_DIM if index < 2 else (LINE if index != 2 else (120, 100, 50))
+        rounded(draw, (live_x0 + 20, row_y, live_x1 - 20, row_y + 30), 9, fill, outline)
+        text(draw, (live_x0 + 32, row_y + 9), "0" + str(index + 1), 8.5, MUTED, mono=True)
+        text(draw, (live_x0 + 62, row_y + 8), lead.name, 10, TEXT if index <= 2 else TEXT_2)
+        text(draw, (live_x0 + 62 + draw.textlength(lead.name, font=font(10)) + 6, row_y + 10), lead.role, 8, MUTED)
+        text(draw, (live_x1 - 118, row_y + 9), state, 8, state_color, mono=True)
+        ms_text = f"{digests[lead.agent_id]['ms']}ms" if index < 2 else "—"
+        text(draw, (live_x1 - 32, row_y + 9), ms_text, 8, MUTED, mono=True, anchor="ra")
+        row_y += 35
 
-    # hook timeline
-    table_top = box_bottom + 46
-    text(draw, (518, table_top - 22), "0.3초 오프닝 타임라인", 13, TEXT, bold=True)
-    text(draw, (1394, table_top - 20), f"{report.discovery.hook_window_sec:g}s", 9, MUTED, mono=True, anchor="ra")
-    rounded(draw, (518, table_top, 1394, 916), 11, (22, 26, 36), LINE)
-    draw.rectangle([518, table_top, 1394, table_top + 34], fill=(26, 30, 41))
-    for label, hx in (("t", 530), ("visual stimulus", 600), ("emotion", 940), ("curiosity", 1110)):
-        text(draw, (hx, table_top + 10), label.upper(), 8, MUTED, mono=True)
-    y = table_top + 44
-    step = max(46, int((916 - y - 8) / max(1, len(report.discovery.hook_timeline))))
-    for beat in report.discovery.hook_timeline:
-        t = f"{beat.t_start:.1f}–{beat.t_end:.1f}s"
-        text(draw, (530, y), t, 9, TEXT_2, mono=True)
-        line = wrap(draw, beat.visual_stimulus, 9.5, 300)[0]
-        text(draw, (600, y), line[:46], 9.5, TEXT_2)
-        text(draw, (940, y), beat.emotion_shift[:26], 9.5, TEXT_2)
-        text(draw, (1110, y), beat.curiosity_trigger[:26], 9.5, TEXT_2)
-        y += step
-        if y < 900:
-            draw.line([(530, y - 14), (1382, y - 14)], fill=(30, 36, 48))
+    # -- result panel ------------------------------------------------------
+    result_top = panel_bottom + 16
+    result_bottom = result_top + 138
+    rounded(draw, (40, result_top, 1400, result_bottom), 16, (17, 20, 28), LINE)
+    text(draw, (720, result_top + 28), "아직 콘티가 없습니다", 18, TEXT, bold=True, anchor="mm")
+    text(
+        draw,
+        (720, result_top + 56),
+        "리포트 탭 · Markdown / JSON 다운로드 · 팀장 카드의 '작업 결과 보기'가 이 자리에 열립니다.",
+        10,
+        MUTED,
+        anchor="mm",
+    )
+    tags = ["9:16 conti", "4-cut webtoon", "PH · TW · EU", "$0"]
+    total_w = sum(draw.textlength(tag, font=font(8.5, True)) + 18 for tag in tags) + 6 * (len(tags) - 1)
+    tx = 720 - total_w / 2
+    for tag in tags:
+        w = _chip(draw, (tx, result_top + 82), tag, MUTED, 8.5)
+        tx += w + 6
 
-    # clip a little "generated" footnote for realism
-    text(draw, (1394, 924), "text-only · deterministic · $0.00", 9, MUTED, mono=True, anchor="ra")
+    text(draw, (40, height - 26), "local-to-global-previs · MIT", 8.5, MUTED, mono=True)
+    text(draw, (1400, height - 26), "No video rendering · text-only previs · deterministic 5-agent pipeline", 8.5, MUTED, mono=True, anchor="ra")
 
     return img
 
 
 def main() -> None:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    report = sample_report()
+    result = sample_report()
+    report = result.report
+    digests = sample_digests(result)
 
     arch = architecture(report)
     arch.save(OUT_DIR / "architecture.png", optimize=True)
@@ -567,7 +738,7 @@ def main() -> None:
     social.save(OUT_DIR / "social-preview.png", optimize=True)
     print("social-preview.png", social.size)
 
-    dash = dashboard(report)
+    dash = dashboard(report, digests)
     dash.save(OUT_DIR / "dashboard.png", optimize=True)
     print("dashboard.png", dash.size)
 

@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="로컬 일상 사진 + 메모 → 글로벌 1020 숏폼·웹툰 프리비즈. 5개 에이전트, 텍스트만, 렌더링 없음.">
-  <title>로컬 → 글로벌 프리비즈 · 5-Agent Studio</title>
+  <meta name="description" content="로컬 일상 사진 + 메모 → 글로벌 1020 숏폼·웹툰 프리비즈. 팀장 5명의 순차 실행을 실시간으로 보는 라이브 데스크.">
+  <title>팀장 데스크 · 로컬 → 글로벌 프리비즈</title>
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/css/dashboard.css">
   <script src="/static/js/dashboard.js" defer></script>
@@ -16,22 +16,104 @@
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">P</span>
       <div class="brand-text">
-        <strong>LOCAL → GLOBAL PREVIS</strong>
-        <span>사진 한 장 + 메모 한 줄 → 숏폼·웹툰 콘티</span>
+        <strong>PREVIS OPS DESK</strong>
+        <span>LOCAL → GLOBAL · 팀장 5명 라이브 데스크</span>
       </div>
     </div>
     <div class="topbar-meta">
-      <span class="chip">v{{ version }}</span>
-      <span class="chip chip-quiet">No render · No paid API</span>
+      <span class="chip chip-live"><span class="live-dot" aria-hidden="true"></span>LIVE</span>
+      <span class="chip">엔진 {{ engine }}</span>
+      <span class="chip chip-quiet">오프라인 · 외부 호출 없음</span>
+      <span class="chip chip-quiet">$0 / run</span>
+      <span class="chip chip-quiet">v{{ version }}</span>
     </div>
   </header>
 
+  <!-- ---------------------------------------------------------------- hero -->
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">TEAM LEAD DESK · 5 PERSONAS</p>
+      <h1>퇴근길 사진 한 장을,<br><em>다섯 명이</em> 일해서 콘티로</h1>
+      <p class="lede">
+        사진과 상황 메모를 넘기면 다섯 팀장이 <strong>순서대로</strong> 일합니다.
+        지금 누가 붙잡고 있는지, 끝난 팀장이 무엇을 내놓았는지 카드와 로그에 바로 남습니다.
+      </p>
+      <ul class="hero-facts">
+        <li><span class="k">파이프라인</span><span class="v">순차 5단계 · 실측 시간</span></li>
+        <li><span class="k">엔진</span><span class="v">{{ engine }} · 오프라인</span></li>
+        <li><span class="k">비용</span><span class="v">$0 · 토큰 과금 없음</span></li>
+        <li><span class="k">보관</span><span class="v">{{ ttl_minutes }}분 뒤 자동 삭제</span></li>
+      </ul>
+    </div>
+    <div class="hero-orbit" id="hero-orbit" aria-hidden="true">
+      <div class="ring ring-1"></div>
+      <div class="ring ring-2"></div>
+      <div class="ring ring-3"></div>
+      <div class="orbit-core"><span>5</span><small>LEADS</small></div>
+      {% for lead in leads %}
+      <span class="orbit-dot dot-{{ loop.index }}" data-agent="{{ lead.agent_id }}"></span>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- --------------------------------------------------------------- board -->
+  <section class="board" aria-labelledby="board-title">
+    <div class="board-head">
+      <div>
+        <h2 id="board-title">팀장 보드</h2>
+        <p>카드를 누르면 그 팀장에게 명령이 갑니다. 파이프라인은 순차 의존이라 선택과 상관없이 다섯 명이 모두 실행됩니다.</p>
+      </div>
+      <div class="board-legend" aria-hidden="true">
+        <span><i class="dot-idle"></i>대기</span>
+        <span><i class="dot-run"></i>작업 중</span>
+        <span><i class="dot-done"></i>완료</span>
+      </div>
+    </div>
+
+    <div class="lead-row" id="lead-board">
+      {% for lead in leads %}
+      <article class="lead" data-agent="{{ lead.agent_id }}" data-index="{{ loop.index }}" data-role="{{ lead.role }}" data-name="{{ lead.name }}"
+               tabindex="0" role="button" aria-pressed="false"
+               aria-label="{{ lead.role }} {{ lead.name }} 선택">
+        <div class="lead-photo">
+          <img src="/static/img/leads/{{ lead.image }}" alt="{{ lead.role }} {{ lead.name }} — {{ lead.title }}"
+               width="600" height="657" decoding="async">
+          <span class="lead-index" aria-hidden="true">{{ "%02d" | format(loop.index) }}</span>
+          <span class="lead-state" data-state="idle">
+            <span class="state-dot" aria-hidden="true"></span>
+            <span class="state-text">대기</span>
+          </span>
+          <span class="lead-scan" aria-hidden="true"></span>
+        </div>
+        <div class="lead-info">
+          <p class="lead-role">{{ lead.role }}</p>
+          <h3 class="lead-name">{{ lead.name }}</h3>
+          <p class="lead-title">{{ lead.title }}</p>
+          <div class="lead-metric">
+            <span class="metric-value" data-metric>—</span>
+            <span class="metric-unit">{{ lead.metric_unit }}</span>
+            <span class="metric-label">{{ lead.metric_label }}</span>
+          </div>
+          <div class="lead-ticks" data-ticks aria-hidden="true">
+            {% for _ in range(10) %}<i></i>{% endfor %}
+          </div>
+          <p class="lead-line" data-summary>아직 실행 전</p>
+        </div>
+        <div class="lead-foot">
+          <span class="lead-action" data-action>선택</span>
+          <span class="lead-ms" data-ms></span>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+
+  <!-- -------------------------------------------------------- desk layout -->
   <main id="main" class="layout">
-    <!-- ---------------------------------------------------------------- -->
     <aside class="panel panel-input" aria-labelledby="input-title">
       <div class="panel-head">
-        <h1 id="input-title">새 프리비즈</h1>
-        <p>사진과 상황 메모를 넣으면 5개 에이전트가 순차로 돕니다.</p>
+        <h2 id="input-title">명령 패널</h2>
+        <p>사진 · 메모 · 시장을 넘기면 팀장들이 순서대로 붙습니다.</p>
       </div>
 
       <form id="analyze-form" novalidate>
@@ -40,7 +122,7 @@
           <label class="dropzone" id="dropzone" for="photo-input">
             <input id="photo-input" name="photo" type="file" data-max-mb="{{ max_mb }}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
             <div class="dropzone-inner" id="dropzone-inner">
-              <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+              <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
                 <path d="M12 16V4m0 0L7 9m5-5 5 5" stroke-linecap="round" stroke-linejoin="round"/>
                 <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke-linecap="round"/>
               </svg>
@@ -89,10 +171,15 @@
           </select>
         </div>
 
+        <div class="route" id="route-note">
+          <span class="route-mark" aria-hidden="true">▸</span>
+          <span id="route-text">선택 없음 · 다섯 팀장 전원에게 전달합니다.</span>
+        </div>
+
         <div class="error-box" id="error-box" role="alert" hidden></div>
 
         <button class="primary" id="submit-btn" type="submit">
-          <span class="primary-label">프리비즈 생성</span>
+          <span class="primary-label" id="submit-label">다섯 팀장에게 전달</span>
           <span class="spinner" id="spinner" hidden aria-hidden="true"></span>
         </button>
 
@@ -101,64 +188,103 @@
           외부 API로 전송되지 않습니다.
         </p>
       </form>
-
-      <ol class="stepper" id="stepper" aria-label="에이전트 진행 상태">
-        <li data-stage="discovery"><span class="dot"></span><span class="stage-name">Discovery</span><span class="stage-ms"></span></li>
-        <li data-stage="video"><span class="dot"></span><span class="stage-name">Director</span><span class="stage-ms"></span></li>
-        <li data-stage="writer"><span class="dot"></span><span class="stage-name">Storyteller</span><span class="stage-ms"></span></li>
-        <li data-stage="finance"><span class="dot"></span><span class="stage-name">Finance</span><span class="stage-ms"></span></li>
-        <li data-stage="legal_security"><span class="dot"></span><span class="stage-name">Legal</span><span class="stage-ms"></span></li>
-      </ol>
     </aside>
 
-    <!-- ---------------------------------------------------------------- -->
-    <section class="panel panel-output" aria-live="polite">
-      <div class="empty-state" id="empty-state">
-        <div class="empty-art" aria-hidden="true">
-          <span></span><span></span><span></span>
+    <!-- ----------------------------------------------------------- live view -->
+    <section class="panel panel-live" aria-labelledby="live-title">
+      <div class="panel-head live-head">
+        <div>
+          <h2 id="live-title">라이브 진행</h2>
+          <p>끝난 팀장부터 카드에 결과가 쌓입니다. 지연 없이 실제 실행 순서 그대로.</p>
         </div>
-        <h2>아직 콘티가 없습니다</h2>
-        <p>
-          왼쪽에 사진과 메모를 넣으면 <strong>0.3초 온톨로지 분석 → 연출 시트 → 4컷 웹툰 ·
-          숏폼 스크립트 → 수익·토큰 전략 → 보안·법률 리포트</strong>가 한 번에 나옵니다.
-        </p>
-        <div class="empty-tags">
-          <span>9:16 conti</span><span>4-cut webtoon</span><span>PH · TW · EU</span><span>0 cost</span>
+        <div class="zone">
+          <span class="zone-label">ZONE</span>
+          <span class="zone-step"><b id="zone-step">0</b><span>/5</span></span>
         </div>
       </div>
 
-      <div class="workspace" id="workspace" hidden>
-        <div class="result-head">
-          <div>
-            <p class="eyebrow" id="result-eyebrow">PREVIS REPORT</p>
-            <h2 id="result-title">—</h2>
-            <p class="result-meta" id="result-meta"></p>
-          </div>
-          <div class="result-actions">
-            <a class="ghost" id="download-md" href="#" download>Markdown</a>
-            <a class="ghost" id="download-json" href="#" download>JSON</a>
-            <button class="ghost ghost-danger" id="delete-session" type="button">세션 삭제</button>
-          </div>
+      <div class="progress">
+        <div class="progress-track" role="progressbar" aria-labelledby="live-title" aria-valuemin="0" aria-valuemax="5" aria-valuenow="0" id="progress-track">
+          <span class="progress-fill" id="progress-fill"></span>
         </div>
-
-        <nav class="tabs" id="tabs" aria-label="리포트 섹션">
-          <button class="tab is-active" data-tab="overview" type="button">개요</button>
-          <button class="tab" data-tab="direction" type="button">연출</button>
-          <button class="tab" data-tab="story" type="button">스토리</button>
-          <button class="tab" data-tab="revenue" type="button">수익</button>
-          <button class="tab" data-tab="legal" type="button">보안·법률</button>
-        </nav>
-
-        <div class="tab-panels" id="tab-panels">
-          <div class="tab-panel is-active" data-panel="overview"></div>
-          <div class="tab-panel" data-panel="direction"></div>
-          <div class="tab-panel" data-panel="story"></div>
-          <div class="tab-panel" data-panel="revenue"></div>
-          <div class="tab-panel" data-panel="legal"></div>
+        <div class="progress-meta">
+          <span id="progress-text">대기 중 · 아직 실행 전</span>
+          <span class="progress-elapsed" id="progress-elapsed">0.0s</span>
         </div>
+      </div>
+
+      <div class="stream-wrap">
+        <div class="stream-head">
+          <span class="stream-title">STREAM</span>
+          <span class="stream-hint" id="stream-hint">표시 페이싱 {{ min_stage_ms }}ms/단계 · 각 줄의 ms는 실제 실행 시간</span>
+        </div>
+        <div class="stream" id="stream-log" role="log" aria-live="polite" aria-label="실시간 실행 로그"></div>
+      </div>
+
+      <div class="queue-wrap">
+        <div class="queue-head">
+          <h3>실행 대기열</h3>
+          <span>앞 팀장의 산출물이 다음 팀장의 입력입니다</span>
+        </div>
+        <ol class="queue" id="queue">
+          {% for lead in leads %}
+          <li data-agent="{{ lead.agent_id }}" data-state="idle">
+            <span class="q-index" aria-hidden="true">{{ "%02d" | format(loop.index) }}</span>
+            <span class="q-name">{{ lead.name }} <small>{{ lead.role }}</small></span>
+            <span class="q-state">대기</span>
+            <span class="q-ms">—</span>
+          </li>
+          {% endfor %}
+        </ol>
       </div>
     </section>
   </main>
+
+  <!-- -------------------------------------------------------------- result -->
+  <section class="panel panel-result" aria-live="polite" aria-labelledby="result-title">
+    <div class="empty-state" id="empty-state">
+      <div class="empty-art" aria-hidden="true"><span></span><span></span><span></span></div>
+      <h2 id="result-heading">아직 콘티가 없습니다</h2>
+      <p>
+        명령 패널에서 사진과 메모를 넘기면 <strong>온톨로지 분석 → 연출 시트 → 4컷 웹툰·숏폼
+        스크립트 → 수익 전략 → 보안·법률</strong>이 다섯 팀장을 거쳐 한 번에 나옵니다.
+      </p>
+      <div class="empty-tags">
+        <span>9:16 conti</span><span>4-cut webtoon</span><span>PH · TW · EU</span><span>$0</span>
+      </div>
+    </div>
+
+    <div class="workspace" id="workspace" hidden>
+      <div class="result-head">
+        <div>
+          <p class="eyebrow" id="result-eyebrow">PREVIS REPORT</p>
+          <h2 id="result-title">—</h2>
+          <p class="result-meta" id="result-meta"></p>
+        </div>
+        <div class="result-actions">
+          <a class="ghost" id="download-md" href="#" download>Markdown</a>
+          <a class="ghost" id="download-json" href="#" download>JSON</a>
+          <button class="ghost ghost-danger" id="delete-session" type="button">세션 삭제</button>
+        </div>
+      </div>
+
+      <nav class="tabs" id="tabs" aria-label="리포트 섹션">
+        <button class="tab is-active" data-tab="overview" type="button">개요 <small>디스커버</small></button>
+        <button class="tab" data-tab="direction" type="button">연출 <small>영상</small></button>
+        <button class="tab" data-tab="story" type="button">스토리 <small>라이터</small></button>
+        <button class="tab" data-tab="revenue" type="button">수익 <small>재무</small></button>
+        <button class="tab" data-tab="legal" type="button">보안·법률 <small>법률</small></button>
+      </nav>
+
+      <div class="tab-panels" id="tab-panels">
+        <div class="tab-panel is-active" data-panel="overview"></div>
+        <div class="tab-panel" data-panel="direction"></div>
+        <div class="tab-panel" data-panel="story"></div>
+        <div class="tab-panel" data-panel="revenue"></div>
+        <div class="tab-panel" data-panel="legal"></div>
+      </div>
+    </div>
+  </section>
 
   <footer class="footer">
     <span>local-to-global-previs · MIT</span>

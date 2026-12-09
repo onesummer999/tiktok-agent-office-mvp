@@ -19,6 +19,8 @@ os.environ["PREVIS_SESSION_TTL_MINUTES"] = "30"
 os.environ["PREVIS_CLEANUP_INTERVAL_SECONDS"] = "30"
 os.environ["PREVIS_MASK_PII"] = "true"
 os.environ["PREVIS_STRIP_EXIF"] = "true"
+# Live-desk display pacing off: tests should see the real pipeline speed.
+os.environ["PREVIS_MIN_STAGE_MS"] = "0"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

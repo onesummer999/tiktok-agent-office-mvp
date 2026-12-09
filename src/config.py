@@ -71,6 +71,10 @@ class Settings:
     strip_exif: bool = True
     engine: str = "rule-based"
     allowed_origins: tuple[str, ...] = ()
+    #: Display pacing for the live desk: each stage event is held back to at
+    #: least this many ms so a human can read the card. 0 disables pacing.
+    #: The measured agent time reported alongside is always the real one.
+    min_stage_ms: int = 600
 
     @property
     def upload_max_bytes(self) -> int:
@@ -112,6 +116,7 @@ def _read_settings() -> Settings:
         strip_exif=_as_bool(os.getenv("PREVIS_STRIP_EXIF"), True),
         engine=(os.getenv("PREVIS_ENGINE", "rule-based").strip() or "rule-based"),
         allowed_origins=origins,
+        min_stage_ms=_as_int(os.getenv("PREVIS_MIN_STAGE_MS"), 600, 0, 5000),
     )
 
 

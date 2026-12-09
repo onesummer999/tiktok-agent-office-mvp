@@ -4,6 +4,7 @@ Surface map
 -----------
 GET    /                          web dashboard
 POST   /api/analyze               multipart photo + memo → full report (JSON + MD)
+POST   /api/analyze/stream        same input, Server-Sent Events stage-by-stage
 POST   /api/analyze/base64        JSON variant for n8n / MCP / extensions
 GET    /api/report/{sid}          report JSON
 GET    /api/report/{sid}/markdown report Markdown (inline or download)
@@ -23,11 +24,18 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager, suppress
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, AsyncIterator, Iterator
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -42,11 +50,18 @@ from src.config import (
     Settings,
     get_settings,
 )
-from src.pipeline import Pipeline
-from src.schemas import AnalysisReport, AnalyzeResponse, Market, PhotoSignals, Purpose
+from src.leads import LEADS
+from src.pipeline import Pipeline, PipelineResult
+from src.schemas import AnalysisReport, Market, PhotoSignals, Purpose
 from src.utils.imaging import analyze_photo
-from src.utils.security import UploadError, content_disposition, mask_pii, validate_upload
-from src.utils.session import TOKEN_RE, SessionError, SessionStore
+from src.utils.security import (
+    UploadError,
+    ValidatedPhoto,
+    content_disposition,
+    mask_pii,
+    validate_upload,
+)
+from src.utils.session import TOKEN_RE, Session, SessionError, SessionStore
 
 logger = logging.getLogger("previs")
 
@@ -76,6 +91,18 @@ SECURITY_HEADERS = {
 }
 
 MAX_BODY_OVERHEAD = 1_500_000  # multipart envelope allowance on top of the photo cap
+
+SSE_MEDIA_TYPE = "text/event-stream"
+SSE_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Accel-Buffering": "no",
+    "Connection": "keep-alive",
+}
+
+
+def _sse(event: str, payload: dict[str, Any]) -> str:
+    """Format one Server-Sent Event (json data on a single line)."""
+    return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
 def _error(code: str, message: str, status: int) -> JSONResponse:
@@ -204,6 +231,21 @@ def create_app() -> FastAPI:
                 "max_mb": cfg.upload_max_mb,
                 "max_memo": MAX_MEMO_CHARS,
                 "ttl_minutes": cfg.session_ttl_minutes,
+                "engine": cfg.engine,
+                "min_stage_ms": cfg.min_stage_ms,
+                "leads": [
+                    {
+                        "agent_id": lead.agent_id,
+                        "name": lead.name,
+                        "role": lead.role,
+                        "title": lead.title,
+                        "image": lead.image,
+                        "metric_label": lead.metric_label,
+                        "metric_unit": lead.metric_unit,
+                        "index": index,
+                    }
+                    for index, lead in enumerate(LEADS, start=1)
+                ],
                 "markets": [{"code": code, "label": MARKET_LABELS[code]} for code in ("PH", "TW", "EU")],
             },
         )
@@ -264,6 +306,61 @@ def create_app() -> FastAPI:
             memo=str(payload.get("memo") or ""),
             markets_raw=",".join(markets) if isinstance(markets, list) else str(markets),
             purpose_raw=str(payload.get("purpose") or "personal"),
+        )
+
+    # -- analysis: live stream ---------------------------------------------
+    @app.post("/api/analyze/stream")
+    async def analyze_stream(
+        request: Request,
+        photo: UploadFile | None = File(None, description="jpg / jpeg / png / webp"),
+        memo: str = Form("", description="Situation memo, 2–600 characters"),
+        markets: str = Form("PH,TW,EU", description="Comma-separated subset of PH,TW,EU"),
+        purpose: str = Form("personal", description="personal | tourism | brand | creator"),
+    ):
+        """Same pipeline as ``/api/analyze``, reported stage by stage as SSE.
+
+        Event stream (``text/event-stream``):
+          stream_open → (agent_start → agent_done) × 5 → pipeline_done
+        Any failure after the stream opens ends with a single ``error`` event,
+        so a browser that already started reading still gets a message.
+        """
+        cfg: Settings = request.app.state.settings
+        try:
+            if photo is None:
+                raise UploadError("missing_photo", "photo field is required.")
+            data = await photo.read(cfg.upload_max_bytes + 1)
+            if len(data) > cfg.upload_max_bytes:
+                raise UploadError(
+                    "file_too_large",
+                    f"Photo exceeds the {cfg.upload_max_mb} MB limit.",
+                    status_code=413,
+                )
+            prepared = _prepare_inputs(
+                settings=cfg,
+                store=request.app.state.store,
+                data=data,
+                filename=photo.filename,
+                content_type=photo.content_type,
+                memo=memo,
+                markets_raw=markets,
+                purpose_raw=purpose,
+            )
+        except UploadError as exc:
+            return StreamingResponse(
+                _error_stream(exc.code, exc.message),
+                media_type=SSE_MEDIA_TYPE,
+                headers=SSE_HEADERS,
+            )
+
+        return StreamingResponse(
+            _stream_analysis(
+                settings=cfg,
+                store=request.app.state.store,
+                pipeline=request.app.state.pipeline,
+                prepared=prepared,
+            ),
+            media_type=SSE_MEDIA_TYPE,
+            headers=SSE_HEADERS,
         )
 
     # -- reports ----------------------------------------------------------
@@ -345,6 +442,7 @@ def create_app() -> FastAPI:
                 "image_max_pixels": cfg.image_max_pixels,
                 "memo_max_chars": MAX_MEMO_CHARS,
                 "session_ttl_minutes": cfg.session_ttl_minutes,
+                "min_stage_ms": cfg.min_stage_ms,
             },
             "privacy": {
                 "exif_stripped": cfg.strip_exif,
@@ -436,6 +534,61 @@ async def _run_analysis(
     markets_raw: str,
     purpose_raw: str,
 ):
+    prepared = _prepare_inputs(
+        settings=settings,
+        store=store,
+        data=data,
+        filename=filename,
+        content_type=content_type,
+        memo=memo,
+        markets_raw=markets_raw,
+        purpose_raw=purpose_raw,
+    )
+    try:
+        result = pipeline.run(
+            photo=prepared.photo_signals,
+            memo=prepared.masked_memo,
+            markets=prepared.markets,
+            purpose=prepared.purpose,
+            security_evidence=prepared.security_evidence,
+            masked_entities=prepared.masked_entities,
+        )
+        payload = _persist(store, prepared, result)
+        return JSONResponse(
+            content={"ok": True, **payload},
+            headers={"Cache-Control": "no-store"},
+        )
+    except Exception:
+        store.delete(prepared.session.token)
+        raise
+
+
+@dataclass
+class _PreparedInput:
+    """Everything the pipeline needs, plus the session it will be stored in."""
+
+    session: Session
+    masked_memo: str
+    masked_entities: list[str]
+    markets: list[Market]
+    purpose: Purpose
+    photo_signals: PhotoSignals
+    validated: ValidatedPhoto
+    security_evidence: dict[str, Any]
+
+
+def _prepare_inputs(
+    *,
+    settings: Settings,
+    store: SessionStore,
+    data: bytes,
+    filename: str | None,
+    content_type: str | None,
+    memo: str,
+    markets_raw: str,
+    purpose_raw: str,
+) -> _PreparedInput:
+    """Validate the upload, strip what must not reach an agent, open a session."""
     text = _validate_memo(memo)
     markets = _parse_markets(markets_raw)
     purpose = _parse_purpose(purpose_raw)
@@ -454,35 +607,169 @@ async def _run_analysis(
     )
 
     session = store.create()
-    try:
-        store.write_photo(session, validated.sanitized_bytes)
-        result = pipeline.run(
-            photo=photo_signals,
-            memo=masked_memo,
-            markets=markets,
-            purpose=purpose,
-            security_evidence=_security_evidence(settings, validated, masked_entities),
-            masked_entities=masked_entities,
-        )
-        store.write_json(session, result.report.model_dump(mode="json"))
-        store.write_text(session, result.markdown)
+    store.write_photo(session, validated.sanitized_bytes)
+    return _PreparedInput(
+        session=session,
+        masked_memo=masked_memo,
+        masked_entities=masked_entities,
+        markets=markets,
+        purpose=purpose,
+        photo_signals=photo_signals,
+        validated=validated,
+        security_evidence=_security_evidence(settings, validated, masked_entities),
+    )
 
-        payload = AnalyzeResponse(
-            session_id=session.token,
-            report_id=result.report_id,
-            report=result.report,
-            markdown=result.markdown,
-            json_url=f"/api/report/{session.token}",
-            markdown_url=f"/api/report/{session.token}/markdown",
-            preview_url=f"/api/preview/{session.token}",
+
+def _persist(store: SessionStore, prepared: _PreparedInput, result: PipelineResult) -> dict[str, Any]:
+    """Write the report into the session folder and return the URL payload."""
+    session = prepared.session
+    store.write_json(session, result.report.model_dump(mode="json"))
+    store.write_text(session, result.markdown)
+    return {
+        "session_id": session.token,
+        "report_id": result.report_id,
+        "report": result.report.model_dump(mode="json"),
+        "markdown": result.markdown,
+        "json_url": f"/api/report/{session.token}",
+        "markdown_url": f"/api/report/{session.token}/markdown",
+        "preview_url": f"/api/preview/{session.token}",
+    }
+
+
+_STREAM_END = object()
+
+
+def _next_step(iterator: Iterator[dict[str, Any]]) -> Any:
+    """Pull one pipeline step in a worker thread.
+
+    Returning a sentinel instead of letting StopIteration escape keeps asyncio
+    from turning the end of a sync generator into a TypeError.
+    """
+    try:
+        return next(iterator)
+    except StopIteration:
+        return _STREAM_END
+
+
+async def _error_stream(code: str, message: str) -> AsyncIterator[str]:
+    yield _sse("error", {"code": code, "message": message})
+
+
+async def _stream_analysis(
+    *,
+    settings: Settings,
+    store: SessionStore,
+    pipeline: Pipeline,
+    prepared: _PreparedInput,
+) -> AsyncIterator[str]:
+    """Run the real pipeline and emit one SSE event per agent as it finishes.
+
+    ``MIN_STAGE_MS`` only paces the *events*: each agent's measured time is
+    reported in ``ms`` exactly as measured, the extra wait is counted separately
+    in ``paced_ms``, and both are repeated in ``pipeline_done`` so the screen can
+    say "표시 페이싱 600ms/단계 · 실제 실행 Xms". Stream runs never read the report
+    cache, so every stage really executes on every run.
+    """
+    started = time.perf_counter()
+    min_stage_ms = max(0, settings.min_stage_ms)
+    session_token = prepared.session.token
+    completed = False
+    result: PipelineResult | None = None
+
+    try:
+        yield _sse(
+            "stream_open",
+            {
+                "total": len(pipeline.agents),
+                "engine": settings.engine,
+                "min_stage_ms": min_stage_ms,
+                "agents": [step["id"] for step in pipeline.agent_manifest],
+            },
         )
-        return JSONResponse(
-            content={"ok": True, **payload.model_dump(mode="json")},
-            headers={"Cache-Control": "no-store"},
+
+        steps = pipeline.iter_run(
+            photo=prepared.photo_signals,
+            memo=prepared.masked_memo,
+            markets=prepared.markets,
+            purpose=prepared.purpose,
+            security_evidence=prepared.security_evidence,
+            masked_entities=prepared.masked_entities,
+            use_cache=False,
+        )
+
+        while True:
+            step = await asyncio.to_thread(_next_step, steps)
+            if step is _STREAM_END:
+                break
+            kind = step["event"]
+            if kind == "agent_start":
+                yield _sse(
+                    "agent_start",
+                    {
+                        "index": step["index"],
+                        "total": step["total"],
+                        "agent_id": step["agent_id"],
+                        "persona": step["persona"],
+                        "stage": step["stage"],
+                        "t_ms": int((time.perf_counter() - started) * 1000),
+                    },
+                )
+            elif kind == "agent_done":
+                paced_ms = max(0, min_stage_ms - int(step["ms"]))
+                if paced_ms:
+                    await asyncio.sleep(paced_ms / 1000)
+                yield _sse(
+                    "agent_done",
+                    {
+                        "index": step["index"],
+                        "total": step["total"],
+                        "agent_id": step["agent_id"],
+                        "ms": int(step["ms"]),
+                        "paced_ms": paced_ms,
+                        "digest": step["digest"],
+                        "t_ms": int((time.perf_counter() - started) * 1000),
+                    },
+                )
+            elif kind == "pipeline_done":
+                result = step["result"]
+                break
+
+        if result is None:  # pragma: no cover - defensive
+            raise RuntimeError("pipeline finished without a result")
+
+        payload = _persist(store, prepared, result)
+        completed = True
+        stream_ms = int((time.perf_counter() - started) * 1000)
+        yield _sse(
+            "pipeline_done",
+            {
+                "session_id": payload["session_id"],
+                "report_id": payload["report_id"],
+                "json_url": payload["json_url"],
+                "markdown_url": payload["markdown_url"],
+                "preview_url": payload["preview_url"],
+                "total_ms": result.report.meta.total_ms,
+                "stream_ms": stream_ms,
+                "min_stage_ms": min_stage_ms,
+                "cache_hit": result.report.meta.cache_hit,
+                "runs": [
+                    {"agent": run.agent, "ms": run.duration_ms}
+                    for run in result.report.meta.runs
+                ],
+            },
         )
     except Exception:
-        store.delete(session.token)
-        raise
+        logger.exception("stream run failed for session %s", session_token[:8])
+        yield _sse(
+            "error",
+            {
+                "code": "pipeline_error",
+                "message": "실행 중 오류가 발생했습니다. 세션은 정리되었습니다. 잠시 뒤 다시 시도해 주세요.",
+            },
+        )
+    finally:
+        if not completed:
+            store.delete(session_token)
 
 
 app = create_app()

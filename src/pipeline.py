@@ -14,7 +14,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Iterator
 
 from src import __version__
 from src.agents.base import Agent, AgentContext
@@ -24,6 +24,8 @@ from src.agents.legal_security import LegalSecurityAgent
 from src.agents.video import VideoAgent
 from src.agents.writer import WriterAgent
 from src.config import Settings, get_settings
+from src.digests import stage_digest
+from src.leads import LEADS_BY_AGENT
 from src.renderers.markdown import render_markdown
 from src.schemas import (
     AgentRunInfo,
@@ -77,11 +79,27 @@ class Pipeline:
 
     # -- public ------------------------------------------------------------
     @property
-    def agent_manifest(self) -> list[dict[str, str]]:
-        return [
-            {"id": agent.name, "persona": agent.persona, "stage": agent.stage}
-            for agent in self.agents
-        ]
+    def agent_manifest(self) -> list[dict[str, Any]]:
+        manifest: list[dict[str, Any]] = []
+        for index, agent in enumerate(self.agents, start=1):
+            entry: dict[str, Any] = {
+                "id": agent.name,
+                "persona": agent.persona,
+                "stage": agent.stage,
+                "index": index,
+            }
+            lead = LEADS_BY_AGENT.get(agent.name)
+            if lead is not None:
+                entry["lead"] = {
+                    "name": lead.name,
+                    "role": lead.role,
+                    "title": lead.title,
+                    "image": f"/static/img/leads/{lead.image}",
+                    "metric_label": lead.metric_label,
+                    "metric_unit": lead.metric_unit,
+                }
+            manifest.append(entry)
+        return manifest
 
     def run(
         self,
@@ -94,6 +112,41 @@ class Pipeline:
         masked_entities: list[str] | None = None,
         use_cache: bool = True,
     ) -> PipelineResult:
+        """Run the whole pipeline and return the finished result."""
+        for step in self.iter_run(
+            photo=photo,
+            memo=memo,
+            markets=markets,
+            purpose=purpose,
+            security_evidence=security_evidence,
+            masked_entities=masked_entities,
+            use_cache=use_cache,
+        ):
+            if step["event"] in {"pipeline_done", "cache_hit"}:
+                return step["result"]
+        raise RuntimeError("pipeline produced no result")  # pragma: no cover - defensive
+
+    def iter_run(
+        self,
+        *,
+        photo: PhotoSignals,
+        memo: str,
+        markets: list[Market],
+        purpose: Purpose,
+        security_evidence: dict[str, Any] | None = None,
+        masked_entities: list[str] | None = None,
+        use_cache: bool = True,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield one step per agent as it really runs, then the finished result.
+
+        Events, in order:
+          ``agent_start``   {index, total, agent_id, persona, stage}
+          ``agent_done``    {index, total, agent_id, ms, digest}
+          ``pipeline_done`` {result}          (or ``cache_hit`` {result})
+
+        ``ms`` is the measured wall time of that agent — the live view prints it
+        as-is and never derives it from a clock or a guess.
+        """
         started = time.perf_counter()
         normalized = normalize(memo)
         masked_memo = normalized
@@ -121,7 +174,11 @@ class Pipeline:
             cached["meta"]["created_at"] = datetime.now(timezone.utc)
             cached["meta"]["cache_hit"] = True
             report = AnalysisReport.model_validate(cached)
-            return PipelineResult(report=report, markdown=render_markdown(report))
+            yield {
+                "event": "cache_hit",
+                "result": PipelineResult(report=report, markdown=render_markdown(report)),
+            }
+            return
 
         ctx = AgentContext(
             memo=masked_memo,
@@ -133,13 +190,30 @@ class Pipeline:
             security_evidence=security_evidence or {},
         )
 
-        for agent in self.agents:
+        total_agents = len(self.agents)
+        for index, agent in enumerate(self.agents, start=1):
+            yield {
+                "event": "agent_start",
+                "index": index,
+                "total": total_agents,
+                "agent_id": agent.name,
+                "persona": agent.persona,
+                "stage": agent.stage,
+            }
             context_chars = len(_context_blob(ctx))
             tokens_in = estimate_tokens(_context_blob(ctx))
             tick = time.perf_counter()
             output = agent.run(ctx)
             elapsed_ms = int((time.perf_counter() - tick) * 1000)
             ctx.add(agent.name, output)
+            yield {
+                "event": "agent_done",
+                "index": index,
+                "total": total_agents,
+                "agent_id": agent.name,
+                "ms": elapsed_ms,
+                "digest": stage_digest(agent.name, output),
+            }
             ctx.runs.append(
                 AgentRunInfo(
                     agent=agent.name,
@@ -190,7 +264,10 @@ class Pipeline:
             if self._cache_size > 0:
                 self._cache[key] = json.loads(report.model_dump_json())
 
-        return PipelineResult(report=report, markdown=markdown)
+        yield {
+            "event": "pipeline_done",
+            "result": PipelineResult(report=report, markdown=markdown),
+        }
 
     def clear_cache(self) -> None:
         self._cache.clear()

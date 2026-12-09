@@ -1,18 +1,41 @@
-/* local-to-global-previs — dashboard logic.
+/* local-to-global-previs — live lead desk logic.
  *
  * Security rule: every string that originates from the user or an agent is
  * written with textContent (or a text node). innerHTML is never used for data,
  * which keeps the dashboard XSS-safe even if a report contains HTML.
+ *
+ * Live view: POST /api/analyze/stream returns Server-Sent Events; this file
+ * reads the stream with fetch + ReadableStream (no EventSource, because the
+ * upload has to be a POST) and applies each event to the matching lead card.
  */
 (function () {
   "use strict";
 
   const $ = (selector, root) => (root || document).querySelector(selector);
   const $$ = (selector, root) => Array.from((root || document).querySelectorAll(selector));
-  const STAGES = ["discovery", "video", "writer", "finance", "legal_security"];
+  const AGENTS = ["discovery", "video", "writer", "finance", "legal_security"];
+  const SECTION = {
+    discovery: "overview",
+    video: "direction",
+    writer: "story",
+    finance: "revenue",
+    legal_security: "legal",
+  };
+  const STATE_TEXT = { idle: "대기", queued: "대기열", running: "작업 중", done: "완료", error: "오류" };
   const NUMBER = new Intl.NumberFormat("en-US");
 
-  const state = { file: null, data: null, objectUrl: null, timer: null, stageIndex: 0 };
+  const state = {
+    file: null,
+    data: null,
+    objectUrl: null,
+    selected: null,
+    running: false,
+    startedAt: 0,
+    timer: null,
+    step: 0,
+    total: 5,
+    minStageMs: 0,
+  };
 
   const els = {
     form: $("#analyze-form"),
@@ -25,9 +48,19 @@
     memoCount: $("#memo-count"),
     error: $("#error-box"),
     submit: $("#submit-btn"),
-    submitLabel: $(".primary-label"),
+    submitLabel: $("#submit-label"),
     spinner: $("#spinner"),
-    stepper: $("#stepper"),
+    routeNote: $("#route-note"),
+    routeText: $("#route-text"),
+    board: $("#lead-board"),
+    queue: $("#queue"),
+    stream: $("#stream-log"),
+    streamHint: $("#stream-hint"),
+    zoneStep: $("#zone-step"),
+    progressFill: $("#progress-fill"),
+    progressTrack: $("#progress-track"),
+    progressText: $("#progress-text"),
+    progressElapsed: $("#progress-elapsed"),
     empty: $("#empty-state"),
     workspace: $("#workspace"),
     title: $("#result-title"),
@@ -139,6 +172,126 @@
     return grid;
   }
 
+  /* --------------------------------------------------------- lead board */
+  function leadCard(agentId) {
+    return $('.lead[data-agent="' + agentId + '"]', els.board);
+  }
+
+  function queueRow(agentId) {
+    return $('li[data-agent="' + agentId + '"]', els.queue);
+  }
+
+  function orbitDot(agentId) {
+    return $('.orbit-dot[data-agent="' + agentId + '"]');
+  }
+
+  function leadName(agentId) {
+    const card = leadCard(agentId);
+    if (!card) return agentId;
+    return card.dataset.name + " " + card.dataset.role;
+  }
+
+  function setLeadState(agentId, status, detail) {
+    const card = leadCard(agentId);
+    const row = queueRow(agentId);
+    const dot = orbitDot(agentId);
+    if (card) {
+      card.dataset.state = status;
+      const stateText = $(".state-text", card);
+      if (stateText) stateText.textContent = STATE_TEXT[status] || status;
+    }
+    if (row) {
+      row.dataset.state = status;
+      const label = $(".q-state", row);
+      if (label) label.textContent = STATE_TEXT[status] || status;
+    }
+    if (dot) {
+      dot.classList.toggle("is-running", status === "running");
+      dot.classList.toggle("is-done", status === "done");
+    }
+    if (detail && card) {
+      const ms = $("[data-ms]", card);
+      if (ms && detail.ms !== undefined) ms.textContent = detail.pace ? detail.ms + "ms · +" + detail.pace + "ms 표시" : detail.ms + "ms";
+    }
+    if (detail && row && detail.ms !== undefined) {
+      const qms = $(".q-ms", row);
+      if (qms) qms.textContent = detail.ms + "ms";
+    }
+  }
+
+  function setLeadDigest(agentId, digest) {
+    const card = leadCard(agentId);
+    if (!card || !digest) return;
+    const metric = digest.metric || {};
+    const value = $("[data-metric]", card);
+    if (value) value.textContent = String(metric.value === undefined ? "—" : metric.value);
+    const ticks = $$("[data-ticks] i", card);
+    const filled = Math.max(0, Math.min(ticks.length, Number(metric.value) || 0));
+    ticks.forEach((tick, index) => tick.classList.toggle("is-on", index < filled));
+    const line = $("[data-summary]", card);
+    if (line) {
+      line.textContent = digest.summary || "—";
+      line.title = digest.summary_full || digest.summary || "";
+    }
+    card.dataset.section = digest.section || SECTION[agentId] || "overview";
+  }
+
+  function resetBoard() {
+    AGENTS.forEach((agentId) => {
+      const card = leadCard(agentId);
+      if (!card) return;
+      setLeadState(agentId, "idle");
+      const metric = $("[data-metric]", card);
+      if (metric) metric.textContent = "—";
+      const line = $("[data-summary]", card);
+      if (line) {
+        line.textContent = "아직 실행 전";
+        line.removeAttribute("title");
+      }
+      $$("[data-ticks] i", card).forEach((tick) => tick.classList.remove("is-on"));
+      const ms = $("[data-ms]", card);
+      if (ms) ms.textContent = "";
+      const action = $(".lead-action", card);
+      if (action) action.textContent = card.classList.contains("is-selected") ? "선택됨" : "선택";
+    });
+    $$("li", els.queue).forEach((row) => {
+      row.dataset.state = "idle";
+      $(".q-state", row).textContent = STATE_TEXT.idle;
+      $(".q-ms", row).textContent = "—";
+    });
+  }
+
+  function selectLead(agentId) {
+    state.selected = state.selected === agentId ? null : agentId;
+    $$(".lead", els.board).forEach((card) => {
+      const on = card.dataset.agent === state.selected;
+      card.classList.toggle("is-selected", on);
+      card.setAttribute("aria-pressed", on ? "true" : "false");
+      const action = $(".lead-action", card);
+      if (action) action.textContent = on ? "선택됨" : (card.dataset.state === "done" ? "결과 보기" : "선택");
+    });
+    updateRouteNote();
+  }
+
+  function selectedRole() {
+    if (!state.selected) return null;
+    const card = leadCard(state.selected);
+    return card ? card.dataset.role : null;
+  }
+
+  function updateRouteNote() {
+    const role = selectedRole();
+    if (role) {
+      els.routeNote.classList.add("is-lead");
+      els.routeText.textContent = role + "에게 전달 · 순차 의존이라 다섯 명이 모두 실행되고, 이 팀장의 결과를 먼저 보여줍니다.";
+      els.submitLabel.textContent = role + "에게 전달";
+    } else {
+      els.routeNote.classList.remove("is-lead");
+      els.routeText.textContent = "선택 없음 · 다섯 팀장 전원에게 전달합니다.";
+      els.submitLabel.textContent = "다섯 팀장에게 전달";
+    }
+  }
+
   /* --------------------------------------------------------- file preview */
   function setFile(file) {
     hideError();
@@ -176,64 +329,241 @@
     els.error.replaceChildren();
   }
 
-  /* ------------------------------------------------------------ stepper */
-  function resetStepper() {
-    clearInterval(state.timer);
-    state.timer = null;
-    state.stageIndex = 0;
-    $$("li", els.stepper).forEach((li) => {
-      li.classList.remove("is-running", "is-done", "is-error");
-      const ms = $(".stage-ms", li);
-      if (ms) ms.textContent = "";
-    });
+  /* --------------------------------------------------------- live stream */
+  function stamp() {
+    const now = new Date();
+    const pad = (value, size) => String(value).padStart(size || 2, "0");
+    return pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds()) + "." + pad(now.getMilliseconds(), 3);
   }
 
-  function startStepper() {
-    resetStepper();
-    const items = $$("li", els.stepper);
-    items[0].classList.add("is-running");
-    state.timer = setInterval(() => {
-      const current = items[state.stageIndex];
-      if (!current) {
-        clearInterval(state.timer);
-        return;
-      }
-      current.classList.remove("is-running");
-      current.classList.add("is-done");
-      state.stageIndex += 1;
-      if (items[state.stageIndex]) items[state.stageIndex].classList.add("is-running");
-      else clearInterval(state.timer);
-    }, 320);
+  function logLine(kind, agentId, text) {
+    const line = node("div", "line is-" + kind);
+    line.appendChild(node("span", "t", stamp()));
+    line.appendChild(node("span", "agent", agentId || "system"));
+    line.appendChild(node("span", "msg", text));
+    els.stream.appendChild(line);
+    els.stream.scrollTop = els.stream.scrollHeight;
+    while (els.stream.childElementCount > 220) els.stream.removeChild(els.stream.firstElementChild);
   }
 
-  function finishStepper(runs) {
-    clearInterval(state.timer);
-    state.timer = null;
-    const byAgent = {};
-    (runs || []).forEach((run) => {
-      byAgent[run.agent] = run;
-    });
-    $$("li", els.stepper).forEach((li) => {
-      li.classList.remove("is-running");
-      li.classList.add("is-done");
-      const run = byAgent[li.dataset.stage];
-      const ms = $(".stage-ms", li);
-      if (ms) ms.textContent = run ? run.duration_ms + "ms" : "";
-    });
+  function resetLive() {
+    els.stream.replaceChildren();
+    state.step = 0;
+    els.zoneStep.textContent = "0";
+    els.progressFill.style.width = "0%";
+    els.progressTrack.setAttribute("aria-valuenow", "0");
+    els.progressText.textContent = "대기 중 · 아직 실행 전";
+    els.progressElapsed.textContent = "0.0s";
+    resetBoard();
   }
 
-  function failStepper() {
-    clearInterval(state.timer);
+  function startClock() {
+    stopClock();
+    state.startedAt = Date.now();
+    state.timer = window.setInterval(() => {
+      els.progressElapsed.textContent = ((Date.now() - state.startedAt) / 1000).toFixed(1) + "s";
+    }, 100);
+  }
+
+  function stopClock() {
+    if (state.timer) window.clearInterval(state.timer);
     state.timer = null;
-    const items = $$("li", els.stepper);
-    items.forEach((li) => li.classList.remove("is-running"));
-    if (items[state.stageIndex]) items[state.stageIndex].classList.add("is-error");
+  }
+
+  function markStep(index) {
+    state.step = index;
+    els.zoneStep.textContent = String(index);
+    els.progressTrack.setAttribute("aria-valuenow", String(index));
+    els.progressFill.style.width = (index / state.total) * 100 + "%";
+  }
+
+  function parseEvent(raw) {
+    let type = "message";
+    const dataLines = [];
+    raw.split("\n").forEach((line) => {
+      if (line.indexOf("event:") === 0) type = line.slice(6).trim();
+      else if (line.indexOf("data:") === 0) dataLines.push(line.slice(5).trim());
+    });
+    if (!dataLines.length) return null;
+    try {
+      return { type: type, data: JSON.parse(dataLines.join("\n")) };
+    } catch (error) {
+      return null;
+    }
   }
 
   function setLoading(loading) {
+    state.running = loading;
     els.submit.disabled = loading;
     els.spinner.hidden = !loading;
-    els.submitLabel.textContent = loading ? "에이전트 실행 중…" : "프리비즈 생성";
+    if (loading) {
+      els.submitLabel.textContent = "팀장들이 일하는 중…";
+    } else {
+      updateRouteNote();
+    }
+  }
+
+  async function readStream(response, onEvent) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      buffer += decoder.decode(chunk.value, { stream: true });
+      let cut = buffer.indexOf("\n\n");
+      while (cut !== -1) {
+        const raw = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        const event = parseEvent(raw);
+        if (event) onEvent(event.type, event.data);
+        cut = buffer.indexOf("\n\n");
+      }
+    }
+    const tail = parseEvent(buffer.trim());
+    if (tail) onEvent(tail.type, tail.data);
+  }
+
+  function handleEvent(type, data) {
+    if (type === "stream_open") {
+      state.total = data.total || AGENTS.length;
+      state.minStageMs = data.min_stage_ms || 0;
+      if (state.minStageMs > 0) {
+        els.streamHint.textContent =
+          "표시 페이싱 " + state.minStageMs + "ms/단계 · 각 줄의 ms는 실제 실행 시간";
+      }
+      logLine("system", null, "파이프라인 준비 · " + data.total + "명 순차 실행 · 엔진 " + data.engine);
+      return;
+    }
+    if (type === "agent_start") {
+      markStep(data.index - 1);
+      setLeadState(data.agent_id, "running");
+      logLine("start", data.agent_id, "▸ 시작 · " + data.persona);
+      els.progressText.textContent = data.index + "단계 · " + leadName(data.agent_id) + " 작업 중";
+      return;
+    }
+    if (type === "agent_done") {
+      markStep(data.index);
+      setLeadState(data.agent_id, "done", { ms: data.ms, pace: data.paced_ms });
+      setLeadDigest(data.agent_id, data.digest);
+      const metric = data.digest && data.digest.metric ? data.digest.metric : null;
+      logLine(
+        "done",
+        data.agent_id,
+        "완료 " + data.ms + "ms · " + (metric ? metric.label + " " + metric.value + metric.unit + " · " : "") + (data.digest ? data.digest.summary : "")
+      );
+      els.progressText.textContent = data.index + "/" + data.total + " 완료 · " + data.agent_id;
+      return;
+    }
+    if (type === "pipeline_done") {
+      stopClock();
+      els.progressText.textContent = "전체 완료 · " + data.total_ms + "ms 실행";
+      logLine("system", null, "파이프라인 완료 · 실제 " + data.total_ms + "ms · 스트림 " + data.stream_ms + "ms · 리포트 " + data.report_id);
+      els.streamHint.textContent = "표시 페이싱 " + (data.min_stage_ms || 0) + "ms/단계 · 실제 실행 " + data.total_ms + "ms (화면 체류 " + data.stream_ms + "ms)";
+      loadReport(data);
+      return;
+    }
+    if (type === "error") {
+      stopClock();
+      showError(data.code || "stream_error", data.message || "실행하지 못했습니다.");
+      logLine("error", null, (data.code || "error") + " · " + (data.message || ""));
+      failRunning();
+      els.progressText.textContent = "중단됨 · " + (data.message || "오류");
+    }
+  }
+
+  function failRunning() {
+    AGENTS.forEach((agentId) => {
+      const card = leadCard(agentId);
+      if (!card) return;
+      if (card.dataset.state === "running") {
+        setLeadState(agentId, "error");
+        logLine("error", agentId, "중단됨");
+      } else if (card.dataset.state === "queued") {
+        setLeadState(agentId, "idle");
+      }
+    });
+  }
+
+  async function loadReport(done) {
+    try {
+      const response = await fetch(done.json_url, { headers: { Accept: "application/json" } });
+      const body = await response.json();
+      if (!response.ok || !body || body.ok !== true) throw new Error("report_unavailable");
+      state.data = {
+        session_id: done.session_id,
+        report_id: done.report_id,
+        report: body.report,
+        json_url: done.json_url,
+        markdown_url: done.markdown_url,
+        preview_url: done.preview_url,
+      };
+      render(state.data);
+      if (state.selected && SECTION[state.selected]) {
+        switchTab(SECTION[state.selected]);
+        scrollToResult();
+      }
+      AGENTS.forEach((agentId) => {
+        const card = leadCard(agentId);
+        if (card && card.dataset.state === "done") {
+          const action = $(".lead-action", card);
+          if (action) action.textContent = card.classList.contains("is-selected") ? "선택됨" : "결과 보기";
+        }
+      });
+    } catch (error) {
+      showError("report_unavailable", "리포트 파일을 불러오지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+    }
+  }
+
+  async function runAnalysis(form) {
+    resetLive();
+    setLoading(true);
+    startClock();
+    els.streamHint.textContent = "서버에서 실행 중 · 각 줄의 ms는 실제 측정값";
+    AGENTS.forEach((agentId) => setLeadState(agentId, "queued"));
+    logLine("system", null, "업로드 전송 · " + (state.file ? state.file.name : "photo"));
+
+    let response;
+    try {
+      response = await fetch("/api/analyze/stream", {
+        method: "POST",
+        body: form,
+        headers: { Accept: "text/event-stream" },
+      });
+    } catch (error) {
+      stopClock();
+      setLoading(false);
+      showError("network_error", "서버에 연결하지 못했습니다.");
+      return;
+    }
+
+    const contentType = response.headers.get("content-type") || "";
+    if (!response.ok || contentType.indexOf("text/event-stream") === -1) {
+      // The upload was rejected before the stream opened (size cap, bad form…).
+      let detail = { code: "http_" + response.status, message: "서버가 요청을 처리하지 못했습니다." };
+      try {
+        const body = await response.json();
+        if (body && body.error) detail = body.error;
+      } catch (error) {
+        /* keep the generic message */
+      }
+      stopClock();
+      setLoading(false);
+      showError(detail.code, detail.message);
+      failRunning();
+      return;
+    }
+
+    try {
+      await readStream(response, handleEvent);
+    } catch (error) {
+      stopClock();
+      showError("stream_interrupted", "실행 중 연결이 끊겼습니다. 다시 시도해 주세요.");
+      failRunning();
+    } finally {
+      stopClock();
+      setLoading(false);
+    }
   }
 
   /* ------------------------------------------------------------- render */
@@ -262,7 +592,11 @@
 
     els.empty.hidden = true;
     els.workspace.hidden = false;
-    switchTab("overview");
+    if (!state.selected) switchTab("overview");
+    scrollToResult();
+  }
+
+  function scrollToResult() {
     if (window.matchMedia("(max-width: 1080px)").matches) {
       els.workspace.scrollIntoView({ behavior: "smooth", block: "start" });
     }
@@ -291,7 +625,7 @@
     );
 
     host.appendChild(
-      block("온톨로지", "agent 01", [
+      block("온톨로지", "디스커버 팀장", [
         kv([
           ["core object", d.ontology.core_object],
           ["cultural point", d.ontology.cultural_point],
@@ -373,7 +707,7 @@
         ["fps", v.fps],
       ])
     );
-    host.appendChild(block("러닝타임 근거", "agent 02", [node("p", "mono-line", v.runtime_rationale)]));
+    host.appendChild(block("러닝타임 근거", "영상 팀장", [node("p", "mono-line", v.runtime_rationale)]));
 
     host.appendChild(
       block("컷별 연출 시트", v.cuts.length + " cuts", [
@@ -398,9 +732,7 @@
 
     host.appendChild(block("편집 리듬", "beat map", [listBlock(v.editing_rhythm_map)]));
     host.appendChild(block("카메라 문법", null, [listBlock(v.camera_grammar)]));
-    host.appendChild(
-      block("최소 장비", null, [node("p", "mono-line", v.equipment_min.join(" · "))])
-    );
+    host.appendChild(block("최소 장비", null, [node("p", "mono-line", v.equipment_min.join(" · "))]));
     host.appendChild(block("촬영 체크리스트", null, [listBlock(v.shooting_checklist)]));
   }
 
@@ -426,7 +758,7 @@
       card.appendChild(node("p", "sfx", "SFX · " + p.sound_fx));
       cards.appendChild(card);
     });
-    host.appendChild(block("4컷 웹툰", "panels", [cards]));
+    host.appendChild(block("4컷 웹툰", "라이터 팀장", [cards]));
 
     host.appendChild(
       block("숏폼 프리비즈 스크립트", "timecoded", [
@@ -452,9 +784,7 @@
       ])
     );
 
-    host.appendChild(
-      block("감정 아크", null, [node("p", "mono-line", w.emotional_arc.join("  →  "))])
-    );
+    host.appendChild(block("감정 아크", null, [node("p", "mono-line", w.emotional_arc.join("  →  "))]));
     host.appendChild(block("연속성 노트", null, [listBlock(w.continuity_notes)]));
     host.appendChild(block("쓰지 말 것", "compliance", [listBlock(w.do_not_say)]));
   }
@@ -565,7 +895,7 @@
     state.data = null;
     els.workspace.hidden = true;
     els.empty.hidden = false;
-    resetStepper();
+    resetLive();
     hideError();
   }
 
@@ -610,9 +940,31 @@
     els.memoCount.classList.toggle("is-near", length > 520);
   });
 
+  els.board.addEventListener("click", (event) => {
+    const card = event.target.closest(".lead");
+    if (!card) return;
+    const agentId = card.dataset.agent;
+    if (card.dataset.state === "done" && state.data) {
+      if (state.selected !== agentId) selectLead(agentId);
+      switchTab(SECTION[agentId] || "overview");
+      els.workspace.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    selectLead(agentId);
+  });
+
+  els.board.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const card = event.target.closest(".lead");
+    if (!card) return;
+    event.preventDefault();
+    card.click();
+  });
+
   els.form.addEventListener("submit", async (event) => {
     event.preventDefault();
     hideError();
+    if (state.running) return;
 
     if (!state.file) {
       showError("missing_photo", "사진을 먼저 선택해 주세요.");
@@ -635,31 +987,7 @@
     form.append("markets", markets.join(","));
     form.append("purpose", $("#purpose").value);
 
-    setLoading(true);
-    startStepper();
-
-    try {
-      const response = await fetch("/api/analyze", { method: "POST", body: form });
-      let body = null;
-      try {
-        body = await response.json();
-      } catch (parseError) {
-        body = null;
-      }
-      if (!response.ok || !body || body.ok !== true) {
-        const detail = body && body.error ? body.error : { code: "http_" + response.status, message: "서버가 요청을 처리하지 못했습니다." };
-        throw new Error(detail.code + "|" + detail.message);
-      }
-      state.data = body;
-      finishStepper(body.report.meta.runs);
-      render(body);
-    } catch (error) {
-      const parts = String(error.message || error).split("|");
-      showError(parts[0], parts[1] || parts[0]);
-      failStepper();
-    } finally {
-      setLoading(false);
-    }
+    await runAnalysis(form);
   });
 
   els.deleteSession.addEventListener("click", async () => {
@@ -676,11 +1004,13 @@
     }
   });
 
-  $("#download-md").addEventListener("click", (event) => {
+  els.downloadMd.addEventListener("click", (event) => {
     if (!state.data) event.preventDefault();
   });
 
   window.addEventListener("beforeunload", () => {
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
   });
+
+  updateRouteNote();
 })();

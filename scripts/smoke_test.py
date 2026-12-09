@@ -9,6 +9,7 @@ Exit code 0 means every check passed.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import subprocess
@@ -22,8 +23,27 @@ import httpx
 ROOT = Path(__file__).resolve().parents[1]
 PHOTO = ROOT / "docs" / "images" / "sample-input.jpg"
 MEMO = "퇴근하고 편의점에서 컵라면 끓여 먹는 중. 옆자리 공시생이 삼각김밥 먹고 있음."
+AGENTS = ["discovery", "video", "writer", "finance", "legal_security"]
 
 results: list[tuple[bool, str]] = []
+
+
+def parse_events(raw: str) -> list[tuple[str, dict]]:
+    events: list[tuple[str, dict]] = []
+    for block in raw.split("\n\n"):
+        block = block.strip()
+        if not block:
+            continue
+        name = None
+        data: list[str] = []
+        for line in block.split("\n"):
+            if line.startswith("event:"):
+                name = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                data.append(line[len("data:"):].strip())
+        if name and data:
+            events.append((name, json.loads("\n".join(data))))
+    return events
 
 
 def check(ok: bool, label: str, detail: str = "") -> None:
@@ -63,6 +83,8 @@ def main() -> int:
         "PREVIS_DATA_DIR": data_dir,
         "PREVIS_PORT": str(port),
         "PREVIS_CLEANUP_INTERVAL_SECONDS": "30",
+        # Exercised on purpose: the stream must pace its events, not its work.
+        "PREVIS_MIN_STAGE_MS": "120",
     }
     log = open(Path(data_dir) / "server.log", "w", encoding="utf-8")
     server = subprocess.Popen(
@@ -84,10 +106,21 @@ def main() -> int:
             check(page.status_code == 200, "GET / returns the dashboard", f"{len(page.text):,} bytes")
             check("script-src 'self'" in page.headers.get("content-security-policy", ""), "CSP header present")
             check("<script" not in page.text.replace('<script src="/static/js/dashboard.js" defer></script>', ""), "no inline <script> in HTML")
+            check(page.text.count('class="lead"') == 5, "lead board renders five cards")
+            check("팀장 보드" in page.text and "실행 대기열" in page.text, "board + queue zones present")
+            check("lead-writer-intl.jpg" in page.text, "writer card uses the international lead portrait")
+            check("lead-writer.jpg" not in page.text, "unused Korean writer portrait is not referenced")
+            lead_img = client.get("/static/img/leads/lead-discovery.jpg")
+            check(
+                lead_img.status_code == 200 and lead_img.headers["content-type"] == "image/jpeg" and len(lead_img.content) < 140 * 1024,
+                "lead portrait served",
+                f"{len(lead_img.content) / 1024:.0f} KB",
+            )
             css = client.get("/static/css/dashboard.css")
             check(css.status_code == 200 and len(css.text) > 3000, "static CSS served", f"{len(css.text):,} bytes")
             js = client.get("/static/js/dashboard.js")
             check(js.status_code == 200 and "textContent" in js.text, "static JS served", f"{len(js.text):,} bytes")
+            check(".innerHTML" not in js.text and "innerHTML =" not in js.text, "dashboard JS avoids innerHTML")
 
             # 2. metadata
             health = client.get("/api/health").json()
@@ -114,12 +147,48 @@ def main() -> int:
             check(body["markdown"].startswith("# Previs Report"), "markdown report generated", f"{len(body['markdown']):,} chars")
             session = body["session_id"]
 
+            # 3b. live desk stream (Server-Sent Events, stage by stage)
+            with PHOTO.open("rb") as fh:
+                with client.stream(
+                    "POST",
+                    "/api/analyze/stream",
+                    files={"photo": ("night.jpg", fh.read(), "image/jpeg")},
+                    data={"memo": MEMO + " 라이브", "markets": "PH,TW", "purpose": "personal"},
+                ) as live:
+                    check(live.headers.get("content-type", "").startswith("text/event-stream"), "POST /api/analyze/stream returns SSE")
+                    check(live.headers.get("x-content-type-options") == "nosniff", "stream keeps security headers")
+                    raw = "".join(live.iter_text())
+
+            live_events = parse_events(raw)
+            names = [name for name, _ in live_events]
+            stage_names = [name for name in names if name in {"agent_start", "agent_done"}]
+            expected_stages = [item for agent_id in AGENTS for item in ("agent_start", "agent_done")]
+            check(live_events and live_events[0][0] == "stream_open", "stream opens with a manifest")
+            check(stage_names == expected_stages, "five agents start and finish in order", f"{len(stage_names)} stage events")
+            check(names[-1] == "pipeline_done", "stream ends with pipeline_done")
+            done = live_events[-1][1]
+            check([run["agent"] for run in done["runs"]] == AGENTS, "pipeline_done lists the five runs")
+            check(done["min_stage_ms"] == 120 and done["stream_ms"] >= 600, "events are display-paced", f"real {done['total_ms']}ms / stream {done['stream_ms']}ms")
+            check(all(isinstance(item["ms"], int) for name, item in live_events if name == "agent_done"), "each stage reports its measured ms")
+            check(str(ROOT) not in raw and "data/sessions" not in raw, "stream leaks no path")
+            live_done = done
+
             # 4. downloads and preview
             preview = client.get(body["preview_url"])
             check(preview.status_code == 200 and preview.headers["content-type"] == "image/jpeg", "preview JPEG served")
             downloaded = client.get(body["markdown_url"])
             check(downloaded.status_code == 200 and "attachment" in downloaded.headers["content-disposition"], "markdown download header")
             check(str(ROOT) not in downloaded.text and session not in downloaded.text, "report leaks no path or session token")
+
+            # 4b. the streamed run is a real, downloadable report
+            live_report = client.get(live_done["json_url"])
+            check(
+                live_report.status_code == 200 and live_report.json()["report"]["meta"]["cache_hit"] is False,
+                "streamed report is stored",
+            )
+            live_md = client.get(live_done["markdown_url"])
+            check(live_md.status_code == 200 and live_md.text.startswith("# Previs Report"), "streamed markdown download")
+            check(client.delete(f"/api/session/{live_done['session_id']}").status_code == 200, "streamed session delete works")
 
             # 5. validation failures
             gif = client.post(
