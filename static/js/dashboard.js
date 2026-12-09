@@ -188,7 +188,7 @@
   function leadName(agentId) {
     const card = leadCard(agentId);
     if (!card) return agentId;
-    return card.dataset.name + " " + card.dataset.role;
+    return card.dataset.role;
   }
 
   function setLeadState(agentId, status, detail) {

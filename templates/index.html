@@ -74,9 +74,9 @@
       {% for lead in leads %}
       <article class="lead" data-agent="{{ lead.agent_id }}" data-index="{{ loop.index }}" data-role="{{ lead.role }}" data-name="{{ lead.name }}"
                tabindex="0" role="button" aria-pressed="false"
-               aria-label="{{ lead.role }} {{ lead.name }} 선택">
+               aria-label="{{ lead.role }} — {{ lead.title }} 선택">
         <div class="lead-photo">
-          <img src="/static/img/leads/{{ lead.image }}" alt="{{ lead.role }} {{ lead.name }} — {{ lead.title }}"
+          <img src="/static/img/leads/{{ lead.image }}" alt="{{ lead.role }} — {{ lead.title }}"
                width="600" height="657" decoding="async">
           <span class="lead-index" aria-hidden="true">{{ "%02d" | format(loop.index) }}</span>
           <span class="lead-state" data-state="idle">
@@ -86,7 +86,6 @@
           <span class="lead-scan" aria-hidden="true"></span>
         </div>
         <div class="lead-info">
-          <p class="lead-role">{{ lead.role }}</p>
           <h3 class="lead-name">{{ lead.name }}</h3>
           <p class="lead-title">{{ lead.title }}</p>
           <div class="lead-metric">
@@ -230,7 +229,7 @@
           {% for lead in leads %}
           <li data-agent="{{ lead.agent_id }}" data-state="idle">
             <span class="q-index" aria-hidden="true">{{ "%02d" | format(loop.index) }}</span>
-            <span class="q-name">{{ lead.name }} <small>{{ lead.role }}</small></span>
+            <span class="q-name">{{ lead.role }}</span>
             <span class="q-state">대기</span>
             <span class="q-ms">—</span>
           </li>

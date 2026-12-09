@@ -559,9 +559,8 @@ def dashboard(report, digests: dict) -> Image.Image:
         draw.ellipse([x1 - 10 - pill_w + 8, y0 + 17, x1 - 10 - pill_w + 14, y0 + 23], fill=dot_color)
         text(draw, (x1 - 10 - pill_w + 17, y0 + 13), state, 8.5, pill_ink, mono=True)
 
-        text(draw, (x0 + 12, y0 + 150), lead.role.upper(), 8, GOLD, mono=True)
-        text(draw, (x0 + 12, y0 + 164), lead.name, 16, INK, bold=True)
-        text(draw, (x0 + 12, y0 + 188), lead.title, 9.5, INK_3)
+        text(draw, (x0 + 12, y0 + 152), lead.name, 17, INK, bold=True)
+        text(draw, (x0 + 12, y0 + 178), lead.title, 9.5, INK_3)
 
         draw.line([(x0 + 12, y0 + 212), (x1 - 12, y0 + 212)], fill=PAPER_LINE)
         digest = digests.get(lead.agent_id)
@@ -651,7 +650,7 @@ def dashboard(report, digests: dict) -> Image.Image:
     rounded(draw, (live_x0 + 20, bar_y, live_x1 - 20, bar_y + 6), 3, (27, 32, 43), (30, 36, 48))
     fill_w = int((live_x1 - 20 - (live_x0 + 20)) * 0.4)
     draw.rounded_rectangle([live_x0 + 20, bar_y, live_x0 + 20 + fill_w, bar_y + 6], radius=3, fill=ACCENT)
-    text(draw, (live_x0 + 20, bar_y + 12), "3단계 · 엘레노어 보스 라이터 팀장 작업 중", 8.5, MUTED, mono=True)
+    text(draw, (live_x0 + 20, bar_y + 12), "3단계 · 라이터 팀장 작업 중", 8.5, MUTED, mono=True)
     text(draw, (live_x1 - 20, bar_y + 12), "7.6s", 8.5, TEXT_2, mono=True, anchor="ra")
 
     stream_top = panel_top + 96
@@ -690,8 +689,7 @@ def dashboard(report, digests: dict) -> Image.Image:
         outline = ACCENT_DIM if index < 2 else (LINE if index != 2 else (120, 100, 50))
         rounded(draw, (live_x0 + 20, row_y, live_x1 - 20, row_y + 30), 9, fill, outline)
         text(draw, (live_x0 + 32, row_y + 9), "0" + str(index + 1), 8.5, MUTED, mono=True)
-        text(draw, (live_x0 + 62, row_y + 8), lead.name, 10, TEXT if index <= 2 else TEXT_2)
-        text(draw, (live_x0 + 62 + draw.textlength(lead.name, font=font(10)) + 6, row_y + 10), lead.role, 8, MUTED)
+        text(draw, (live_x0 + 62, row_y + 8), lead.role, 10, TEXT if index <= 2 else TEXT_2)
         text(draw, (live_x1 - 118, row_y + 9), state, 8, state_color, mono=True)
         ms_text = f"{digests[lead.agent_id]['ms']}ms" if index < 2 else "—"
         text(draw, (live_x1 - 32, row_y + 9), ms_text, 8, MUTED, mono=True, anchor="ra")
