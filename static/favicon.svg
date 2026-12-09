@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Previs">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7bf1c0"/>
+      <stop offset="0.6" stop-color="#4fd1a5"/>
+      <stop offset="1" stop-color="#8ea6ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#0a0c11"/>
+  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#g)" opacity="0.14"/>
+  <path d="M22 45V19h11.5c5.4 0 9 3.1 9 8.2 0 5.2-3.7 8.4-9.2 8.4H28V45z" fill="url(#g)"/>
+  <rect x="28" y="23.6" width="7" height="8" rx="1.2" fill="#0a0c11" opacity="0.55"/>
+  <rect x="18" y="48" width="28" height="2.4" rx="1.2" fill="url(#g)" opacity="0.8"/>
+</svg>

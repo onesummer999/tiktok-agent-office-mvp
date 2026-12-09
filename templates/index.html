@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="로컬 일상 사진 + 메모 → 글로벌 1020 숏폼·웹툰 프리비즈. 5개 에이전트, 텍스트만, 렌더링 없음.">
+  <title>로컬 → 글로벌 프리비즈 · 5-Agent Studio</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/css/dashboard.css">
+  <script src="/static/js/dashboard.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">본문으로 건너뛰기</a>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">P</span>
+      <div class="brand-text">
+        <strong>LOCAL → GLOBAL PREVIS</strong>
+        <span>사진 한 장 + 메모 한 줄 → 숏폼·웹툰 콘티</span>
+      </div>
+    </div>
+    <div class="topbar-meta">
+      <span class="chip">v{{ version }}</span>
+      <span class="chip chip-quiet">No render · No paid API</span>
+    </div>
+  </header>
+
+  <main id="main" class="layout">
+    <!-- ---------------------------------------------------------------- -->
+    <aside class="panel panel-input" aria-labelledby="input-title">
+      <div class="panel-head">
+        <h1 id="input-title">새 프리비즈</h1>
+        <p>사진과 상황 메모를 넣으면 5개 에이전트가 순차로 돕니다.</p>
+      </div>
+
+      <form id="analyze-form" novalidate>
+        <div class="field">
+          <span class="label">01 · 사진</span>
+          <label class="dropzone" id="dropzone" for="photo-input">
+            <input id="photo-input" name="photo" type="file" data-max-mb="{{ max_mb }}" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" hidden>
+            <div class="dropzone-inner" id="dropzone-inner">
+              <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M12 16V4m0 0L7 9m5-5 5 5" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" stroke-linecap="round"/>
+              </svg>
+              <strong>사진을 끌어다 놓거나 눌러서 선택</strong>
+              <span>JPG · PNG · WEBP / 최대 {{ max_mb }}MB</span>
+            </div>
+            <div class="preview-wrap" id="preview-wrap" hidden>
+              <img id="preview" alt="업로드한 사진 미리보기">
+              <span class="preview-change">다른 사진 선택</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="field">
+          <label class="label" for="memo">02 · 상황 메모</label>
+          <textarea id="memo" name="memo" rows="4" maxlength="{{ max_memo }}"
+            placeholder="예: 퇴근하고 편의점에서 컵라면 끓여 먹는 중. 옆자리 공시생이 삼각김밥 먹고 있음."></textarea>
+          <div class="field-foot">
+            <span class="hint">전화번호·이메일·주소는 자동으로 가립니다.</span>
+            <span class="counter"><span id="memo-count">0</span>/{{ max_memo }}</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <span class="label">03 · 타깃 시장</span>
+          <div class="market-row">
+            {% for market in markets %}
+            <label class="market">
+              <input type="checkbox" name="market" value="{{ market.code }}" checked>
+              <span class="market-box">
+                <strong>{{ market.code }}</strong>
+                <small>{{ market.label }}</small>
+              </span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="label" for="purpose">04 · 용도</label>
+          <select id="purpose" name="purpose">
+            <option value="personal">개인 기록 / 포트폴리오</option>
+            <option value="creator">크리에이터 콘텐츠</option>
+            <option value="tourism">관광·지역 홍보</option>
+            <option value="brand">브랜드 협업</option>
+          </select>
+        </div>
+
+        <div class="error-box" id="error-box" role="alert" hidden></div>
+
+        <button class="primary" id="submit-btn" type="submit">
+          <span class="primary-label">프리비즈 생성</span>
+          <span class="spinner" id="spinner" hidden aria-hidden="true"></span>
+        </button>
+
+        <p class="privacy">
+          사진은 EXIF를 제거해 다시 인코딩하고, 세션 폴더는 {{ ttl_minutes }}분 뒤 자동 삭제됩니다.
+          외부 API로 전송되지 않습니다.
+        </p>
+      </form>
+
+      <ol class="stepper" id="stepper" aria-label="에이전트 진행 상태">
+        <li data-stage="discovery"><span class="dot"></span><span class="stage-name">Discovery</span><span class="stage-ms"></span></li>
+        <li data-stage="video"><span class="dot"></span><span class="stage-name">Director</span><span class="stage-ms"></span></li>
+        <li data-stage="writer"><span class="dot"></span><span class="stage-name">Storyteller</span><span class="stage-ms"></span></li>
+        <li data-stage="finance"><span class="dot"></span><span class="stage-name">Finance</span><span class="stage-ms"></span></li>
+        <li data-stage="legal_security"><span class="dot"></span><span class="stage-name">Legal</span><span class="stage-ms"></span></li>
+      </ol>
+    </aside>
+
+    <!-- ---------------------------------------------------------------- -->
+    <section class="panel panel-output" aria-live="polite">
+      <div class="empty-state" id="empty-state">
+        <div class="empty-art" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </div>
+        <h2>아직 콘티가 없습니다</h2>
+        <p>
+          왼쪽에 사진과 메모를 넣으면 <strong>0.3초 온톨로지 분석 → 연출 시트 → 4컷 웹툰 ·
+          숏폼 스크립트 → 수익·토큰 전략 → 보안·법률 리포트</strong>가 한 번에 나옵니다.
+        </p>
+        <div class="empty-tags">
+          <span>9:16 conti</span><span>4-cut webtoon</span><span>PH · TW · EU</span><span>0 cost</span>
+        </div>
+      </div>
+
+      <div class="workspace" id="workspace" hidden>
+        <div class="result-head">
+          <div>
+            <p class="eyebrow" id="result-eyebrow">PREVIS REPORT</p>
+            <h2 id="result-title">—</h2>
+            <p class="result-meta" id="result-meta"></p>
+          </div>
+          <div class="result-actions">
+            <a class="ghost" id="download-md" href="#" download>Markdown</a>
+            <a class="ghost" id="download-json" href="#" download>JSON</a>
+            <button class="ghost ghost-danger" id="delete-session" type="button">세션 삭제</button>
+          </div>
+        </div>
+
+        <nav class="tabs" id="tabs" aria-label="리포트 섹션">
+          <button class="tab is-active" data-tab="overview" type="button">개요</button>
+          <button class="tab" data-tab="direction" type="button">연출</button>
+          <button class="tab" data-tab="story" type="button">스토리</button>
+          <button class="tab" data-tab="revenue" type="button">수익</button>
+          <button class="tab" data-tab="legal" type="button">보안·법률</button>
+        </nav>
+
+        <div class="tab-panels" id="tab-panels">
+          <div class="tab-panel is-active" data-panel="overview"></div>
+          <div class="tab-panel" data-panel="direction"></div>
+          <div class="tab-panel" data-panel="story"></div>
+          <div class="tab-panel" data-panel="revenue"></div>
+          <div class="tab-panel" data-panel="legal"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>local-to-global-previs · MIT</span>
+    <span>No video rendering · text-only previs · deterministic 5-agent pipeline</span>
+  </footer>
+</body>
+</html>

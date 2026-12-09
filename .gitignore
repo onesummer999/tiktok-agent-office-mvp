@@ -1,0 +1,66 @@
+# ---------------------------------------------------------------- secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.json
+
+# ---------------------------------------------------------------- runtime data
+data/
+uploads/
+tmp/
+*.tmp
+*.log
+logs/
+
+# ---------------------------------------------------------------- python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+ENV/
+.python-version
+build/
+dist/
+*.egg-info/
+.eggs/
+.eggs
+pip-wheel-metadata/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.benchmarks/
+
+# ---------------------------------------------------------------- node (dashboard tooling, if added)
+node_modules/
+npm-debug.log*
+yarn-error.log*
+pnpm-lock.yaml
+
+# ---------------------------------------------------------------- editors / os
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------------------------------------------------------- generated media (keep docs/images)
+docs/images/render-cache/
+*.psd
+*.ai
+
+# ---------------------------------------------------------------- session leftovers
+data/sessions/
+*.previs-session

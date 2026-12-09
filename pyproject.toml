@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "local-to-global-previs"
+version = "1.0.0"
+description = "One photo + one memo → five-agent short-form conti, 4-cut webtoon, monetisation and compliance report. Text only, no rendering, no paid API."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+authors = [{ name = "local-to-global-previs contributors" }]
+keywords = ["previs", "storyboard", "webtoon", "shortform", "fastapi", "multi-agent", "korea", "localisation"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Framework :: FastAPI",
+    "Topic :: Multimedia :: Video",
+    "Topic :: Art :: Creative Writing",
+]
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "jinja2>=3.1,<4.0",
+    "python-multipart>=0.0.9",
+    "pillow>=10.3,<12",
+    "pydantic>=2.7,<3.0",
+    "python-dotenv>=1.0,<2.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.2,<9.0", "httpx>=0.27,<0.29"]
+
+[project.urls]
+Homepage = "https://github.com/onesummer999/local-to-global-previs"
+Issues = "https://github.com/onesummer999/local-to-global-previs/issues"
+
+[tool.setuptools]
+packages = ["src", "src.agents", "src.knowledge", "src.utils", "src.renderers"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
