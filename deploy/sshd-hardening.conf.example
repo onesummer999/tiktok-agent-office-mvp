@@ -1,0 +1,22 @@
+# /etc/ssh/sshd_config.d/99-creator-hardening.conf 예시
+# 기존 SSH 세션을 유지한 채 새 세션으로 접속 성공을 확인한 뒤 적용한다.
+# OCI Bastion/관리자 접속 방식에 필요한 항목은 운영 환경에 맞춰 검토한다.
+
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+PubkeyAuthentication yes
+
+MaxAuthTries 3
+LoginGraceTime 30
+X11Forwarding no
+AllowAgentForwarding no
+AllowTcpForwarding no
+GatewayPorts no
+PermitTunnel no
+ClientAliveInterval 300
+ClientAliveCountMax 2
+
+# 배포 계정을 만든 뒤 실제 계정명으로 제한 권장
+# AllowUsers creator-deploy

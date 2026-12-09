@@ -1,0 +1,14 @@
+/var/log/nginx/creator_office_access.log /var/log/nginx/creator_office_error.log {
+    daily
+    rotate 30
+    missingok
+    notifempty
+    compress
+    delaycompress
+    dateext
+    create 0640 www-data adm
+    sharedscripts
+    postrotate
+        /usr/bin/systemctl reload nginx >/dev/null 2>&1 || true
+    endscript
+}
